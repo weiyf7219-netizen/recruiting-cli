@@ -1,0 +1,15 @@
+{
+  "name": "recruiting-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "前程无忧与智联招聘 CLI 扩展（可独立使用，也可接入 recruiting-copilot）",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "smoke": "node scripts/smoke.mjs",
+    "test": "npm --prefix job51 run lint:policy && node scripts/smoke.mjs && node --test tests/channel_core.test.mjs tests/channel_cli.test.mjs tests/job51_inbox_list.test.mjs"
+  },
+  "license": "UNLICENSED"
+}

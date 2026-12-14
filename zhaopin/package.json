@@ -1,0 +1,14 @@
+{
+  "name": "@recruit/zhaopin-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "智联招聘招聘者端浏览器桥 CLI（从 skills/recruit-zhaopin 抽出，零依赖）",
+  "bin": {
+    "zhaopin": "bin/zhaopin.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED"
+}

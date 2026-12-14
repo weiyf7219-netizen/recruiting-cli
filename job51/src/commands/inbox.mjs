@@ -1,0 +1,187 @@
+/**
+ * inbox：人才沟通
+ *   count   轻量：新招呼 / 已读未回 / 行数
+ *   status  角标行 + 未读消息数 + 已读未回 + 平台推荐行数
+ *   list    全量会话行（含 cid）；只读，不打开、不标已读
+ *   next    取第一条带未读角标的会话 → 打开 → 返回正文
+ *
+ * 口径：队列只认「角标 > 0 的会话」。平台推荐（cid 以 talent 结尾）没有角标，不归本命令。
+ */
+import { openChat } from '../core/cdp.mjs';
+import { readState, collectRows } from '../lib/chat-dom.mjs';
+import { openRow, readPanel } from '../lib/conversation.mjs';
+import { fail } from '../cli/output.mjs';
+
+const MAX_CHARS = 1500;
+
+export async function count(args, { port }) {
+  const ctx = await openChat(port);
+  try {
+    return await readState(ctx);
+  } finally {
+    try { ctx.ws.close(); } catch {}
+  }
+}
+
+export const humanCount = (st) => {
+  const greet = st.newGreet
+    ? `${st.newGreet.count == null ? '-' : st.newGreet.count}${st.newGreet.capped ? '+' : ''}`
+    : '-';
+  return [
+    `职位：${st.position == null ? '-' : st.position}`,
+    `新招呼：${greet}   已读未回：${st.noReplyCount == null ? '-' : st.noReplyCount}   会话行：${st.rows}`,
+  ];
+};
+
+export async function status(args, { port }) {
+  const ctx = await openChat(port);
+  try {
+    const st = await readState(ctx);
+    const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
+    const withBadge = rows.filter((r) => r.badge > 0 && r.kind === 'chat');
+    return {
+      ok: true,
+      position: st.position,
+      unreadRows: withBadge.length,
+      unreadMessages: withBadge.reduce((s, r) => s + r.badge, 0),
+      noReplyCount: st.noReplyCount,
+      newGreet: st.newGreet,
+      rowsScanned: rows.length,
+      talentRows: rows.filter((r) => r.kind === 'talent').length,
+      sample: rows.slice(0, 5).map((r) => ({ name: r.name, job: r.job, time: r.time, badge: r.badge, kind: r.kind })),
+    };
+  } finally {
+    try { ctx.ws.close(); } catch {}
+  }
+}
+
+export const humanStatus = (d) => [
+  `职位：${d.position == null ? '-' : d.position}`,
+  `未读角标：${d.unreadRows} 行 / ${d.unreadMessages} 条   已读未回：${d.noReplyCount == null ? '-' : d.noReplyCount}`,
+  `已扫：${d.rowsScanned} 行（其中平台推荐 ${d.talentRows} 行，不计入未读）`,
+];
+
+export function selectListRows(rows, { unread = false } = {}) {
+  return (rows || [])
+    .filter((r) => !unread || (r.kind === 'chat' && r.badge > 0))
+    .map((r) => ({
+      cid: r.cid,
+      kind: r.kind,
+      name: r.name,
+      job: r.job,
+      badge: r.badge,
+      time: r.time,
+      snippet: r.snippet,
+    }));
+}
+
+export async function list(args, { port }) {
+  const ctx = await openChat(port);
+  try {
+    const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
+    return selectListRows(rows, { unread: args.unread === true });
+  } finally {
+    try { ctx.ws.close(); } catch {}
+  }
+}
+
+export const humanList = (items) => {
+  if (!items.length) return ['没有会话行'];
+  return [
+    `会话 ${items.length} 行`,
+    ...items.map((r) => `[${r.kind}] ${r.cid}  ${r.name} / ${r.job}  未读=${r.badge}  ${r.time}  ${r.snippet}`),
+  ];
+};
+
+export async function next(args, { port }) {
+  const ctx = await openChat(port);
+  try {
+    const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
+    const target = rows.find((r) => r.badge > 0 && r.kind === 'chat');
+    if (!target) return { ok: true, opened: 0, note: '没有带未读角标的会话' };
+    if (args.dryRun) return { ok: true, opened: 0, dryRun: true, target };
+
+    const hit = await openRow(ctx, target.cid);
+    if (!hit.ok) return { ok: false, opened: 0, error: hit.reason, target };
+
+    const panel = await readPanel(ctx);
+    const matched = !!panel.header && panel.header.includes(target.name);
+    const maxChars = Number(args.maxChars) > 0 ? Number(args.maxChars) : MAX_CHARS;
+    return {
+      ok: matched,
+      opened: 1,
+      target,
+      header: panel.header,
+      headerMatched: matched,
+      tabs: panel.tabs,
+      text: (panel.text || '').slice(0, maxChars),
+      truncated: (panel.text || '').length > maxChars,
+    };
+  } finally {
+    try { ctx.ws.close(); } catch {}
+  }
+}
+
+export const humanNext = (d) => {
+  if (!d.opened) return [d.note || (d.dryRun ? `将打开：${d.target.name}（${d.target.job}）` : '未打开')];
+  return [
+    `已打开：${d.target.name}（${d.target.job}）  角标 ${d.target.badge}`,
+    `标题匹配：${d.headerMatched ? '是' : '否（' + d.header + '）'}`,
+    `面板 tab：${(d.tabs || []).join(' / ') || '-'}`,
+    '---',
+    d.text || '(未读到正文)',
+  ];
+};
+
+/**
+ * inbox open --name X | --cid X
+ * 例外补偿：按人点名打开。注意「打开即已读」，会消耗未读角标。
+ */
+export async function open(args, { port }) {
+  if (!args.name && !args.cid) fail('需要 --name <姓名> 或 --cid <会话ID>', 2);
+  const ctx = await openChat(port);
+  try {
+    const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
+    const chats = rows.filter((r) => r.kind === 'chat');
+
+    let target = null;
+    if (args.cid) {
+      target = rows.find((r) => r.cid === args.cid) || { cid: args.cid, name: '-', job: '-', badge: null };
+    } else {
+      const exact = chats.filter((r) => r.name === args.name);
+      const loose = exact.length ? exact : chats.filter((r) => (r.name || '').includes(args.name));
+      if (!loose.length) {
+        const names = [...new Set(chats.map((r) => r.name))].slice(0, 12);
+        fail(`没找到「${args.name}」。当前会话里有：${names.join('、') || '(空)'}`, 1);
+      }
+      if (loose.length > 1) {
+        fail(`「${args.name}」匹配到 ${loose.length} 个会话，请用 --cid 指定：\n` +
+          loose.map((r) => `  ${r.cid}  ${r.name}  ${r.job}`).join('\n'), 2);
+      }
+      target = loose[0];
+    }
+
+    if (args.dryRun) return { ok: true, opened: 0, dryRun: true, target };
+
+    const hit = await openRow(ctx, target.cid);
+    if (!hit.ok) return { ok: false, opened: 0, error: hit.reason, target };
+
+    const panel = await readPanel(ctx);
+    const matched = !!panel.header && (panel.header.includes(target.name) || target.name === '-');
+    const maxChars = Number(args.maxChars) > 0 ? Number(args.maxChars) : MAX_CHARS;
+    return {
+      ok: matched,
+      opened: 1,
+      target,
+      header: panel.header,
+      headerMatched: matched,
+      tabs: panel.tabs,
+      text: (panel.text || '').slice(0, maxChars),
+      truncated: (panel.text || '').length > maxChars,
+    };
+  } finally {
+    try { ctx.ws.close(); } catch {}
+  }
+}
+
+export const humanOpen = humanNext;

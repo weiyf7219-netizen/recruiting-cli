@@ -1,0 +1,167 @@
+# CLI —— 智联 / 前程 两个独立 CLI + channel 只读适配层
+
+把原先散在招聘工作区里的平台脚本，分别收成两个可独立调用的命令行工具；再用一个薄的 `channel` 做只读统一入口。
+
+| CLI | 目录 | 入口 | 依赖 |
+|---|---|---|---|
+| `zhaopin` | `zhaopin/` | `node zhaopin/bin/zhaopin.mjs` | 零依赖 + Node ≥ 22 + 本机 Chrome/Edge |
+| `job51` | `job51/` | `node job51/bin/job51.mjs` | `51job-cli@0.1.2` + 它的登录态 |
+| `channel` | `channel/` | `node channel/bin/channel.mjs` | 只调用上面两者 + 官方 `51job`，不新增依赖 |
+
+三个入口都支持 `capabilities`（静态 JSON，不连浏览器）；`capabilities` 是 agent 判断读写边界和退出码的契约。
+
+---
+
+## 一、独立使用（可以分享给同事）
+
+### 前置条件
+
+1. **Node.js ≥ 22**（`node -v` 确认）
+2. **zhaopin**：本机有 Chrome 或 Edge；第一次用 `zhaopin login` 扫码登录智联招聘**企业端**账号
+3. **job51**：
+   ```bash
+   npm i -g 51job-cli
+   51job login          # 扫码登录前程无忧企业端
+   ```
+
+### 跑起来
+
+```bash
+node CLI/zhaopin/bin/zhaopin.mjs --help
+node CLI/job51/bin/job51.mjs --help
+node CLI/channel/bin/channel.mjs --help
+node CLI/zhaopin/bin/zhaopin.mjs capabilities
+node CLI/job51/bin/job51.mjs capabilities
+node CLI/channel/bin/channel.mjs capabilities
+```
+
+想直接敲 `zhaopin` / `job51`：
+
+```bash
+npm link ./CLI/zhaopin
+npm link ./CLI/job51
+```
+
+（`npm link` 会在全局建软链 + shim；不想动全局环境就用 `node .../bin/...` 调用。）
+
+### 先自检
+
+```bash
+node CLI/zhaopin/bin/zhaopin.mjs doctor    # 浏览器 / 页面 / 选择器
+node CLI/job51/bin/job51.mjs preflight     # 端口 / 标签页
+```
+
+`job51 preflight` 只查环境不查业务：端口对了、聊天页在，就可以跑。
+
+### 不带工作区也能用的命令
+
+全部。`job51` 的队列与取件只需登录态和 `--out`，岗位靠 `--job` 传参。
+
+---
+
+## 二、不依赖工作区数据
+
+两个 CLI 都只做“平台动作 + 文件落盘”，不读台账、不读邀请历史、不读岗位名单。它们作为可选渠道接入 `recruiting-copilot` 的 `recruit-daily`；是否启用、何时跑由工作区流程决定，不在 CLI 里写业务规则。
+
+| CLI | 需要 | 不需要 |
+|---|---|---|
+| `zhaopin` | 登录态（`~/.zhaopin-cli/`） | 台账 / 岗位内档 / `CONTEXT.md` |
+| `job51` | 登录态（`~/.51job-cli/`）+ 官方 `51job-cli` | 同上 |
+
+岗位通过 `--job` / `--position` 传参；51job 的岗位范围也可以运行时取：
+
+```bash
+51job positions --json
+```
+
+`npm run lint:policy` 会扫 `job51/bin/` + `job51/src/`，出现岗位名、台账字段、历史编号、`CONTEXT` 立即失败——所以“不依赖工作区”是机械保证，不是口头约定。
+
+旧版脚本（读台账、`noreply-triage` 等）留在 `job51/_legacy/`，只作移植参考，不打包、不调用。
+
+---
+
+## 三、分享给别人时，包里有什么 / 没有什么
+
+**有**：脚本、入口、README、`examples/` 空台账。
+
+**没有**（也不该有）：
+
+- 登录态（`~/.51job-cli/`、`~/.zhaopin-cli/`）
+- 台账真实数据、简历、候选人姓名
+- 招聘工作区的 `CONTEXT.md`、`AGENTS.md`、岗位内档
+
+所以打包时直接压 `CLI/` 目录即可，不会带出个人数据。
+
+```bash
+# 例：打包
+tar -czf cli-2026-12-12.tar.gz CLI/
+```
+
+同事解压后：`npm i -g 51job-cli && 51job login` → `node CLI/job51/bin/job51.mjs preflight`。
+
+---
+
+## 四、命令速查
+
+```bash
+# 智联
+zhaopin login | status | doctor | open <page> | scan | search --keyword --job | next | text | shot
+zhaopin scan --envelope | search ... --envelope | im status --envelope  # 统一外壳
+zhaopin greet --index N --name <片段> [--confirm]     # 写，默认 dry-run
+zhaopin click --index N [--confirm]                   # 写，默认 dry-run
+
+# 前程（job51）
+job51 preflight                                  # 端口 + 标签页
+job51 inbox count | status | next                # 队列：未读角标 > 0 的会话
+job51 inbox list [--unread] [--json]             # 全量会话行（含 cid），只读
+job51 inbox open --name <姓名> | --cid <会话ID>   # 点名打开（打开即已读）
+job51 attach-chat   --out <path.pdf>             # 会话卡片里的附件简历
+job51 attach-detail --out <path.pdf>             # 候选人详情面板里的附件
+job51 resume        --out <path.pdf>             # 在线简历导出
+job51 invite --name <姓名> [--confirm] [--force] # 邀投递，默认 dry-run
+
+# 官方能力直接用 51job（本包不重复实现）
+51job login | search | greet | recommend | chat | send
+51job positions | talent-detail | preview | doctor | shutdown
+```
+
+写动作一律默认 dry-run，`--confirm` / `--force` 才执行。
+取件命令只写 `--out`，**不删任何文件**；平台下载的源文件留在 `~/Downloads`，输出里会打印路径。
+
+### 统一只读入口 channel
+
+```bash
+channel capabilities
+channel 51job inbox [--unread]        # 走 job51 人才沟通，不走官方投递箱 list
+channel 51job search <关键词|--position 岗位>
+channel 51job recommend [岗位]
+channel 51job profile --source chat|search --name <姓名> | --resume-id <id>
+channel zhaopin scan|search|next
+channel zhaopin inbox [--unread]      # 走 zhaopin im status，只读
+```
+
+`channel` 只暴露只读动作，默认输出统一 envelope：
+`{schemaVersion, ok, channel, action, data, meta, error}`。
+它不打开会话、不清未读、不打招呼、不新增本地未读状态库。
+
+---
+
+## 五、仅内部参考（同事可忽略）
+
+### 源文件
+
+| CLI | 来源 |
+|---|---|
+| `zhaopin` | `skills/recruit-zhaopin/scripts/zhaopin.mjs` |
+| `zhaopin` 卡片解析 | `skills/recruit-zhaopin/scripts/card-parse.mjs` |
+| `job51` | 新写（`job51/src/`），通过 CDP 调官方 51job-cli 的浏览器会话 |
+| `channel` | 新写（`channel/lib/core.mjs` + `channel/bin/channel.mjs`），只做路由和归一化 |
+| `job51` 旧脚本 | `job51/_legacy/` 11 个 `.mjs`，仅移植参考，不打包 |
+
+旧版 job51 lib（`chatlist` / `noreply-triage` / `invite-batch` 等）已退役：它们内嵌岗位名单、历史决策编号和台账路径，不适合外发，也不该再被调用。
+
+### 与官方包的关系
+
+- 官方 `51job-cli` 一行不改（GPL-3.0、无 repository、只发 dist），通过进程边界调用；
+- `job51` 只补“队列 + 取件 + 邀投递”三块，其余命令直接用官方；
+- 依赖声明为 `peerDependencies: 51job-cli ^0.1.2`，全局一份，避免两个 CLI 抢同一个 `~/.51job-cli/state.json`。

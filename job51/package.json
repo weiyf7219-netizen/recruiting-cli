@@ -1,0 +1,32 @@
+{
+  "name": "job51-ext",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "前程无忧「人才沟通」执行器：官方 51job-cli 的扩展（官方负责浏览器与登录态，本包只做官方没有的原子动作）",
+  "bin": {
+    "job51": "bin/job51.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin",
+    "src",
+    "scripts",
+    "README.md"
+  ],
+  "scripts": {
+    "lint:policy": "node scripts/lint-policy.mjs",
+    "test": "node scripts/lint-policy.mjs"
+  },
+  "peerDependencies": {
+    "51job-cli": "^0.1.2"
+  },
+  "peerDependenciesMeta": {
+    "51job-cli": {
+      "optional": false
+    }
+  },
+  "license": "UNLICENSED"
+}
