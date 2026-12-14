@@ -5,6 +5,3 @@ runtime/
 Downloads/
 *.crdownload
 .preview/
-
-# 旧版脚本仅本地移植参考，不进入公开仓库
-job51/_legacy/

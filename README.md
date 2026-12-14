@@ -76,8 +76,6 @@ node CLI/job51/bin/job51.mjs preflight     # 端口 / 标签页
 
 `npm run lint:policy` 会扫 `job51/bin/` + `job51/src/`，出现岗位名、台账字段、历史编号、`CONTEXT` 立即失败——所以“不依赖工作区”是机械保证，不是口头约定。
 
-旧版脚本（读台账、`noreply-triage` 等）仅保留在本地 `job51/_legacy/`（已加入 `.gitignore`，不进入公开仓库），只作移植参考，不打包、不调用。
-
 ---
 
 ## 三、分享给别人时，包里有什么 / 没有什么
@@ -156,7 +154,6 @@ channel zhaopin inbox [--unread]      # 走 zhaopin im status，只读
 | `zhaopin` 卡片解析 | `skills/recruit-zhaopin/scripts/card-parse.mjs` |
 | `job51` | 新写（`job51/src/`），通过 CDP 调官方 51job-cli 的浏览器会话 |
 | `channel` | 新写（`channel/lib/core.mjs` + `channel/bin/channel.mjs`），只做路由和归一化 |
-| `job51` 旧脚本 | 本地 `job51/_legacy/` 11 个 `.mjs`，仅移植参考；已从公开仓库排除，不打包 |
 
 旧版 job51 lib（`chatlist` / `noreply-triage` / `invite-batch` 等）已退役：它们内嵌岗位名单、历史决策编号和台账路径，不适合外发，也不该再被调用。
 
