@@ -79,7 +79,7 @@ src/core/              state（端口）/ cdp / preflight
 src/lib/               chat-dom（选择器）/ checkpoint
 src/commands/          inbox / attach / resume / invite
 scripts/lint-policy.mjs
-_legacy/               旧脚本，仅移植参考，不打包
+_legacy/               旧脚本，仅本地移植参考，不进入公开仓库、不打包
 ```
 
 ## 已知平台事实
