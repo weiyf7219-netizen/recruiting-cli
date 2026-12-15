@@ -1,0 +1,23 @@
+{
+  "envName": "example",
+  "host": "https://openapi.italent.cn",
+  "appKey": "YOUR_APP_KEY",
+  "appSecret": "YOUR_APP_SECRET",
+  "channels": {
+    "示例渠道": "00000000-0000-0000-0000-000000000002"
+  },
+  "jobs": {
+    "示例岗位": "00000000-0000-0000-0000-000000000001"
+  },
+  "jobCodes": {
+    "示例岗位": "10000"
+  },
+  "defaultChannelId": "",
+  "egressIp": "",
+  "egressIpAlt": "",
+  "history": "~/.beisen-cli/push-history.jsonl",
+  "outbox": "~/.beisen-cli/outbox",
+  "tokenCache": "~/.beisen-cli/token-cache.json",
+  "pollTries": 36,
+  "pollIntervalMs": 5000
+}

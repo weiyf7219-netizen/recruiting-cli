@@ -3,13 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "前程无忧与智联招聘 CLI 扩展（可独立使用，也可接入 recruiting-copilot）",
+  "description": "招聘平台 CLI 集合（前程无忧 / 智联 / 北森 + channel 只读适配层）",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "smoke": "node scripts/smoke.mjs",
-    "test": "npm --prefix job51 run lint:policy && node scripts/smoke.mjs && node --test tests/channel_core.test.mjs tests/channel_cli.test.mjs tests/job51_inbox_list.test.mjs"
+    "test": "npm --prefix job51 run lint:policy && npm --prefix beisen run lint:policy && node scripts/smoke.mjs && node --test tests/channel_core.test.mjs tests/channel_cli.test.mjs tests/job51_inbox_list.test.mjs tests/beisen_cli.test.mjs"
   },
   "license": "UNLICENSED"
 }

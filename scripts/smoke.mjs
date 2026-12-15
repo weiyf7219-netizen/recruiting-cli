@@ -57,6 +57,13 @@ run('zhaopin --help', 'zhaopin/bin/zhaopin.mjs', ['--help'], (out) => {
 run('zhaopin version', 'zhaopin/bin/zhaopin.mjs', ['version'], (out) => has(out, '0.1.0'));
 run('zhaopin capabilities', 'zhaopin/bin/zhaopin.mjs', ['capabilities'], (out) => capabilities(out, 'zhaopin'));
 
+run('beisen --help', 'beisen/bin/beisen.mjs', ['--help'], (out) => {
+  has(out, '--confirm');
+  has(out, 'capabilities');
+});
+run('beisen version', 'beisen/bin/beisen.mjs', ['version'], (out) => has(out, 'beisen 0.1.0'));
+run('beisen capabilities', 'beisen/bin/beisen.mjs', ['capabilities'], (out) => capabilities(out, 'beisen'));
+
 run('channel --help', 'channel/bin/channel.mjs', ['--help'], (out) => {
   has(out, '51job inbox');
   has(out, 'zhaopin inbox');

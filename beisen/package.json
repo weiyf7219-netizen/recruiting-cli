@@ -1,0 +1,25 @@
+{
+  "name": "@recruit/beisen-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "北森招聘云 RecruitV6 简历回传 CLI（零依赖，仅依赖开放平台凭据）",
+  "bin": {
+    "beisen": "bin/beisen.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin",
+    "src",
+    "scripts",
+    "config.example.json",
+    "README.md"
+  ],
+  "scripts": {
+    "lint:policy": "node scripts/lint-policy.mjs",
+    "test": "node scripts/lint-policy.mjs"
+  },
+  "license": "UNLICENSED"
+}
