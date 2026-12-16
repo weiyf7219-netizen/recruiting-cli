@@ -16,6 +16,11 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { enrichItems } from './card-parse.mjs';
+import {
+  createImListAccumulator,
+  summarizeImItems,
+  validateImListOptions,
+} from './im-list.mjs';
 
 const VERSION = '0.1.0';
 const PORT = Number(process.env.ZHAOPIN_CDP_PORT || 9333);
@@ -69,11 +74,19 @@ function parseArgs(argv) {
     else if (a === '--confirm') args.confirm = true;
     else if (a === '--dry-run') args.dryRun = true;
     else if (a === '--all') args.all = true;
+    else if (a === '--unread') args.unread = true;
     else if (a === '--out') args.out = argv[++i];
     else if (a === '--index') args.index = Number(argv[++i]);
     else if (a === '--name') args.name = argv[++i];
     else if (a === '--url') args.url = argv[++i];
-    else if (a === '--limit') args.limit = Number(argv[++i]) || 200;
+    else if (a === '--limit') {
+      const raw = argv[++i];
+      args.limit = raw === undefined || raw === '' ? NaN : Number(raw);
+    }
+    else if (a === '--max-scrolls') {
+      const raw = argv[++i];
+      args.maxScrolls = raw === undefined || raw === '' ? NaN : Number(raw);
+    }
     else if (a === '--expr') args.expr = argv[++i];
     else if (a === '--keyword') args.keyword = argv[++i];
     else if (a === '--city') args.city = argv[++i];
@@ -1057,7 +1070,10 @@ function printHelp() {
   node zhaopin.mjs search ... --exp-custom "3-8"   工作年限自定义区间（两端单位自动补“年”，可为 不限/无经验）
   node zhaopin.mjs search ... --age-custom "25,35"  年龄自定义区间（单位“岁”，逗号或短横均可）
   node zhaopin.mjs next [--out f] [--json|--envelope]  翻到下一页并重新扫描（当前 DOM，不跨页）
-  node zhaopin.mjs im status [--json|--envelope]     聊天页：会话行 + 未读角标 + 当前会话
+  node zhaopin.mjs im status [--json|--envelope]     聊天页：当前 DOM 会话行 + 未读角标 + 当前会话
+  node zhaopin.mjs im list [--unread] [--limit N] [--max-scrolls N] [--json|--envelope]
+                                         聊天列表只读滚动采集（默认 limit=50）；--unread 启用平台「未读」筛选；
+                                         --unread 筛选会保留在页面上，方便后续 im next 处理未读；不打开会话
   node zhaopin.mjs im next [--dry-run] [--json|--envelope]    打开第一条未读会话并读正文（打开即已读）
   node zhaopin.mjs im open --name <姓名> | --index N [--dry-run] [--json|--envelope]
                                          指定会话打开（同名用 --index 消歧；打开即已读）
@@ -2068,6 +2084,167 @@ async function cmdImStatus(args) {
   }
 }
 
+function formatImListItem(it) {
+  return `#${it.index} ${it.name}${it.job ? '｜' + it.job : ''}${it.time ? '｜' + it.time : ''}${it.unread ? '｜未读' + it.unread : ''}`;
+}
+
+async function setImUnreadFilter(cdp, enabled) {
+  const cur = await evaluate(cdp, `(() => {
+    const input = document.querySelector('.side-panel-header__checkbox input');
+    return input ? !!input.checked : null;
+  })()`);
+  if (cur === null) {
+    if (enabled) throw new Error('未找到智联聊天列表的「未读」筛选控件');
+    return { changed: false, previous: null };
+  }
+  if (cur === enabled) return { changed: false, previous: cur };
+  const clicked = await evaluate(cdp, `(() => {
+    const input = document.querySelector('.side-panel-header__checkbox input');
+    if (!input) return false;
+    input.click();
+    return true;
+  })()`);
+  if (!clicked) throw new Error('未找到智联聊天列表的「未读」筛选控件');
+  await waitFor(cdp, `(() => {
+    const input = document.querySelector('.side-panel-header__checkbox input');
+    return !!input && !!input.checked === ${enabled ? 'true' : 'false'};
+  })()`, 5000, 200);
+  await sleep(1200);
+  return { changed: true, previous: cur };
+}
+
+async function readImScrollState(cdp) {
+  return await evaluate(cdp, `(() => {
+    const sc = document.querySelector('.im-session-list__virtual');
+    if (!sc) return null;
+    return {
+      scrollTop: sc.scrollTop,
+      scrollHeight: sc.scrollHeight,
+      clientHeight: sc.clientHeight,
+      atBottom: sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2,
+    };
+  })()`);
+}
+
+async function setImScrollTop(cdp, top) {
+  const res = await evaluate(cdp, `(() => {
+    const sc = document.querySelector('.im-session-list__virtual');
+    if (!sc) return null;
+    sc.scrollTop = ${Number(top) || 0};
+    sc.dispatchEvent(new Event('scroll'));
+    return { scrollTop: sc.scrollTop, scrollHeight: sc.scrollHeight, clientHeight: sc.clientHeight };
+  })()`);
+  if (!res) throw new Error('未找到智联聊天列表滚动容器');
+  return res;
+}
+
+async function scrollImBy(cdp, delta) {
+  const res = await evaluate(cdp, `(() => {
+    const sc = document.querySelector('.im-session-list__virtual');
+    if (!sc) return null;
+    sc.scrollTop = Math.min(sc.scrollHeight, sc.scrollTop + ${Number(delta) || 0});
+    sc.dispatchEvent(new Event('scroll'));
+    return { scrollTop: sc.scrollTop, scrollHeight: sc.scrollHeight, clientHeight: sc.clientHeight };
+  })()`);
+  if (!res) throw new Error('未找到智联聊天列表滚动容器');
+  return res;
+}
+
+async function cmdImList(args) {
+  const opts = validateImListOptions({
+    limit: args.limit,
+    maxScrolls: args.maxScrolls,
+    unread: args.unread === true,
+  });
+  const { cdp } = await connectCurrent(args);
+  try {
+    await ensureImPage(cdp);
+    await setImUnreadFilter(cdp, opts.unread);
+    await setImScrollTop(cdp, 0);
+    await sleep(500);
+
+    const acc = createImListAccumulator({ limit: opts.limit });
+    let stopReason = 'empty';
+    let scrolls = 0;
+
+    while (true) {
+      const st = await imState(cdp);
+      const rows = opts.unread
+        ? st.items.filter((it) => Number(it.unread) > 0)
+        : st.items;
+      acc.addRows(rows);
+      if (acc.reachedLimit()) {
+        stopReason = 'limit';
+        break;
+      }
+
+      const scrollState = await readImScrollState(cdp);
+      if (!scrollState) throw new Error('未找到智联聊天列表滚动容器');
+
+      if (scrollState.atBottom) {
+        await sleep(700);
+        const st2 = await imState(cdp);
+        const rows2 = opts.unread
+          ? st2.items.filter((it) => Number(it.unread) > 0)
+          : st2.items;
+        acc.addRows(rows2);
+        if (acc.reachedLimit()) {
+          stopReason = 'limit';
+          break;
+        }
+        const scrollState2 = await readImScrollState(cdp);
+        if (!scrollState2 || scrollState2.atBottom) {
+          stopReason = acc.size > 0 ? 'end' : 'empty';
+          break;
+        }
+      }
+
+      if (scrolls >= opts.maxScrolls) {
+        stopReason = 'max-scrolls';
+        break;
+      }
+
+      const step = Math.max(120, Math.floor(scrollState.clientHeight * 0.8));
+      await scrollImBy(cdp, step);
+      scrolls += 1;
+      await sleep(500);
+    }
+
+    const items = acc.items();
+    const data = summarizeImItems(items);
+    const meta = {
+      total: data.rows,
+      hasMore: stopReason === 'limit' || stopReason === 'max-scrolls',
+      stopReason,
+      unreadOnly: opts.unread,
+      filterUnread: opts.unread,
+      collectedRows: acc.size,
+      scrolls,
+      limit: opts.limit,
+    };
+
+    if (args.json || args.envelope) {
+      emitJson(args, 'im list', data, meta);
+    } else {
+      const filterText = opts.unread ? '仅未读' : '全部';
+      const statusText = stopReason === 'limit'
+        ? `达到 --limit ${opts.limit} 截断`
+        : stopReason === 'max-scrolls'
+          ? `达到 --max-scrolls ${opts.maxScrolls} 截断`
+          : stopReason === 'empty'
+            ? '未读到会话'
+            : '已到列表底部';
+      console.log(`会话列表（${filterText}）共 ${data.rows} 行｜未读 ${data.unreadRows} 行 / ${data.unreadTotal} 条｜${statusText}`);
+      for (const it of items) console.log(formatImListItem(it));
+    }
+    // 读完回到顶部，后续 im next 从首条未读开始；--unread 的筛选状态按本次请求保留。
+    await setImScrollTop(cdp, 0).catch(() => {});
+    return data;
+  } finally {
+    cdp.close();
+  }
+}
+
 async function imOpenAndRead(cdp, target, args) {
   if (args.dryRun) return { dryRun: true, target };
   const hit = await imClickRow(cdp, target.index);
@@ -2164,9 +2341,10 @@ async function cmdImOpen(args) {
 async function cmdIm(args) {
   const sub = args._[1];
   if (sub === 'status') return cmdImStatus(args);
+  if (sub === 'list') return cmdImList(args);
   if (sub === 'next') return cmdImNext(args);
   if (sub === 'open') return cmdImOpen(args);
-  throw new Error('用法: zhaopin im status|next|open [--name X|--index N] [--dry-run] [--json]');
+  throw new Error('用法: zhaopin im status|list|next|open [--unread] [--limit N] [--name X|--index N] [--dry-run] [--json]');
 }
 
 /* 简历下载：右侧姓名 → 存至本地 → 选 pdf → 保存 */
@@ -2322,6 +2500,11 @@ function buildCapabilities() {
       },
       next: { write: false, browser: true },
       'im status': { write: false, browser: true },
+      'im list': {
+        write: false,
+        browser: true,
+        note: '聊天列表只读滚动采集；--unread 启用平台未读筛选；--limit 默认 50；不打开会话、不标已读',
+      },
       'im next': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },
       'im open': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },
       resume: { write: false, browser: true, output: '--out', note: '可能消耗查看额度' },

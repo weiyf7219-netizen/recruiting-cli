@@ -25,7 +25,8 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `scan [--json|--envelope]` | 扫当前页候选人卡片 | 否 |
 | `search --keyword <词> --job <岗位> [筛选] [--json|--envelope]` | 选岗位 + 搜索 + 筛选后扫描（每次先清空该职位回放的旧筛选；活跃度默认 `近3天`，会回显） | 否 |
 | `next [--json|--envelope]` | 翻下一页并重扫 | 否 |
-| `im status [--json|--envelope]` | 聊天页：会话行 + 未读角标 + 当前会话 | 否 |
+| `im status [--json|--envelope]` | 聊天页当前 DOM：会话行 + 未读角标 + 当前会话 | 否 |
+| `im list [--unread] [--limit N] [--max-scrolls N] [--json|--envelope]` | 聊天页受控滚动采集；默认 `limit=50`，可只读未读行，不打开会话 | 否 |
 | `im next [--dry-run] [--json|--envelope]` | 打开第一条未读会话，读正文 + 右侧简历 | **是**（打开即已读） |
 | `im open --name <姓名> \| --index N [--dry-run] [--json|--envelope]` | 指定会话打开（同名用 `--index` 消歧） | **是**（打开即已读） |
 | `resume --out <path.pdf> [--name X \| --index N]` | 下载会话里的在线简历 PDF（平台「存至本地」） | 否（可能耗点数） |
@@ -42,7 +43,7 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 
 - `--json`：原始 data（兼容旧脚本）
 - `--envelope`：统一外壳 `{schemaVersion, ok, channel, action, data, meta, error}`，支持 `scan/search/next/im`
-- 稳定 ID：`scan` / `im status` 每项附带 `candidateId`、`candidateKey`、`idQuality`、`idSource`
+- 稳定 ID：`scan` / `im status` / `im list` 每项附带 `candidateId`、`candidateKey`、`idQuality`、`idSource`
   - `candidateId` 来自卡片 DOM 的 `data-*`、链接参数，或页面 Vue 数据里的 `resumeNumber/resumeId/userId/sessionId`（实测推荐卡片和聊天行都返回 `vue:resumeNumber`）
   - 取不到时 `idQuality=weak`，`candidateKey` 是姓名/岗位/公司弱去重键，**不能当稳定主键**
 - 退出码：0 成功 / 1 业务失败 / 2 参数或环境 / 3 登录或验证 / 4 风控或受限 / 5 额度或付费 / 6 选择器或页面 / 7 结果未确认
@@ -59,4 +60,5 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 - 只读 DOM，不猜业务接口；平台改版先用 `doctor` / `scan` 定位。
 - `search` 每次从干净态开始：选岗位后先点「清空筛选」（平台会按职位回放上次条件），再设活跃度与其他筛选，并在 stderr 回显完整生效条件。
 - 聊天页与 51job 一样**打开即已读**（实测角标 1 → 0）；`im` 只做逐条，不做全量打开。
+- `im list` 会在 CLI 内部滚动虚拟列表并去重，不会把整页文本倒给调用方；适合按 `--limit` 分批读取未读。`--unread` 会启用页面上的「未读」筛选并保留，后续可直接用 `im next` 处理；不打开会话、不改平台数据。
 - 聊天页目前只读：不发消息、不发「要附件简历」（那是写动作）。

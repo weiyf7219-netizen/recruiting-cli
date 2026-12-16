@@ -41,7 +41,7 @@ const HELP = `channel ${VERSION} —— 招聘 CLI 只读适配层
   node channel/bin/channel.mjs zhaopin scan [--limit N]
   node channel/bin/channel.mjs zhaopin search --keyword <词> --job <岗位> [筛选参数]
   node channel/bin/channel.mjs zhaopin next
-  node channel/bin/channel.mjs zhaopin inbox [--unread]
+  node channel/bin/channel.mjs zhaopin inbox [--unread] [--limit N] [--max-scrolls N]
 
 约定:
   - 所有平台动作默认输出统一 envelope JSON
@@ -104,9 +104,9 @@ function capabilities() {
         },
         inbox: {
           source: 'zhaopin',
-          command: 'zhaopin im status --envelope',
+          command: 'zhaopin im status --envelope | zhaopin im list --envelope',
           write: false,
-          note: '聊天列表只读；--unread 由适配层过滤，不打开会话',
+          note: '聊天列表只读；不打开会话。传 --limit/--max-scrolls 时走 zhaopin im list 受控滚动采集；--unread 启用平台未读筛选',
         },
       },
     },
@@ -198,6 +198,16 @@ function buildRoute(platform, action, rawArgs) {
     const actionArgs = stripEnvelopeFlags(rawArgs);
     if (action === 'inbox') {
       const unread = actionArgs.includes('--unread');
+      const hasPaging = actionArgs.some((a) => a === '--limit' || a === '--max-scrolls');
+      if (hasPaging) {
+        return {
+          source: 'zhaopin',
+          command: 'zhaopin im list',
+          run: () => runNode(PATHS.zhaopin, ['im', 'list', ...actionArgs, '--envelope']),
+          // zhaopin im list 已在子命令内按 --unread 过滤；保留子命令的 stopReason/hasMore
+          unreadFilter: false,
+        };
+      }
       const forwarded = actionArgs.filter((a) => a !== '--unread');
       return {
         source: 'zhaopin',

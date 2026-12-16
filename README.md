@@ -118,6 +118,7 @@ tar -czf cli-2026-12-12.tar.gz CLI/
 # 智联
 zhaopin login | status | doctor | open <page> | scan | search --keyword --job | next | text | shot
 zhaopin scan --envelope | search ... --envelope | im status --envelope  # 统一外壳
+zhaopin im list [--unread] [--limit N] [--max-scrolls N] --envelope  # 聊天列表受控滚动采集，只读
 zhaopin greet --index N --name <片段> [--confirm]     # 写，默认 dry-run
 zhaopin click --index N [--confirm]                   # 写，默认 dry-run
 
@@ -160,7 +161,7 @@ channel 51job search <关键词|--position 岗位>
 channel 51job recommend [岗位]
 channel 51job profile --source chat|search --name <姓名> | --resume-id <id>
 channel zhaopin scan|search|next
-channel zhaopin inbox [--unread]      # 走 zhaopin im status，只读
+channel zhaopin inbox [--unread] [--limit N] [--max-scrolls N]  # 默认 im status；带 limit 走 im list，只读
 ```
 
 `channel` 只暴露只读动作，默认输出统一 envelope：
