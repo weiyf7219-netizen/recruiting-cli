@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   createImListAccumulator,
   imRowKey,
+  selectImListRows,
   summarizeImItems,
   validateImListOptions,
 } from '../zhaopin/lib/im-list.mjs';
@@ -65,12 +66,41 @@ test('im list summary computes unread rows and unread message total', () => {
   assert.equal(s.firstUnread.candidateId, 'a');
 });
 
+test('im list can exclude weakening historical unread and stop at first boundary', () => {
+  const items = [
+    { index: 0, candidateId: 'a', unread: 2, unreadState: 'active' },
+    { index: 1, candidateId: 'b', unread: 0, unreadState: 'none' },
+    { index: 2, candidateId: 'c', unread: 1, unreadState: 'active' },
+    { index: 3, candidateId: 'old', unread: 9, unreadState: 'weakening', isWeakening: true },
+    { index: 4, candidateId: 'later', unread: 3, unreadState: 'active' },
+  ];
+  const picked = selectImListRows(items, { unread: true, excludeWeakening: true });
+  assert.deepEqual(picked.rows.map((it) => it.candidateId), ['a', 'c']);
+  assert.equal(picked.boundary, true);
+
+  const all = selectImListRows(items, { unread: true, excludeWeakening: false });
+  assert.deepEqual(all.rows.map((it) => it.candidateId), ['a', 'c', 'old', 'later']);
+  assert.equal(all.boundary, false);
+
+  const summary = summarizeImItems(items);
+  assert.equal(summary.unreadRows, 4);
+  assert.equal(summary.activeUnreadRows, 3);
+  assert.equal(summary.weakeningRows, 1);
+  assert.equal(summary.weakeningUnreadTotal, 9);
+});
+
 test('im list option validation rejects non-positive limits', () => {
-  assert.deepEqual(validateImListOptions({}), { limit: 50, maxScrolls: 120, unread: false });
-  assert.deepEqual(validateImListOptions({ limit: 10, maxScrolls: 20, unread: true }), {
+  assert.deepEqual(validateImListOptions({}), {
+    limit: 50,
+    maxScrolls: 120,
+    unread: false,
+    excludeWeakening: false,
+  });
+  assert.deepEqual(validateImListOptions({ limit: 10, maxScrolls: 20, unread: true, excludeWeakening: true }), {
     limit: 10,
     maxScrolls: 20,
     unread: true,
+    excludeWeakening: true,
   });
   assert.throws(() => validateImListOptions({ limit: 0 }), /--limit/);
   assert.throws(() => validateImListOptions({ limit: 1.5 }), /--limit/);
@@ -86,7 +116,7 @@ test('zhaopin capabilities and help expose read-only im list', () => {
 
   const help = runNode([ZHAOPIN, '--help']);
   assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /im list \[--unread\] \[--limit N\]/);
+  assert.match(help.stdout, /im list \[--unread\] \[--exclude-weakening\] \[--limit N\]/);
 });
 
 test('zhaopin im list invalid limit fails as argument error without browser', () => {
@@ -133,3 +163,5 @@ console.log(JSON.stringify({
   assert.equal(env.meta.stopReason, 'limit');
   assert.equal(env.meta.hasMore, true);
 });
+
+

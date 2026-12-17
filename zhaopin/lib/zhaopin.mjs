@@ -18,6 +18,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { enrichItems } from './card-parse.mjs';
 import {
   createImListAccumulator,
+  selectImListRows,
   summarizeImItems,
   validateImListOptions,
 } from './im-list.mjs';
@@ -75,6 +76,7 @@ function parseArgs(argv) {
     else if (a === '--dry-run') args.dryRun = true;
     else if (a === '--all') args.all = true;
     else if (a === '--unread') args.unread = true;
+    else if (a === '--exclude-weakening') args.excludeWeakening = true;
     else if (a === '--out') args.out = argv[++i];
     else if (a === '--index') args.index = Number(argv[++i]);
     else if (a === '--name') args.name = argv[++i];
@@ -1071,8 +1073,9 @@ function printHelp() {
   node zhaopin.mjs search ... --age-custom "25,35"  年龄自定义区间（单位“岁”，逗号或短横均可）
   node zhaopin.mjs next [--out f] [--json|--envelope]  翻到下一页并重新扫描（当前 DOM，不跨页）
   node zhaopin.mjs im status [--json|--envelope]     聊天页：当前 DOM 会话行 + 未读角标 + 当前会话
-  node zhaopin.mjs im list [--unread] [--limit N] [--max-scrolls N] [--json|--envelope]
+  node zhaopin.mjs im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]
                                          聊天列表只读滚动采集（默认 limit=50）；--unread 启用平台「未读」筛选；
+                                         --exclude-weakening 只取当前未读、在灰色历史未读边界停止；
                                          --unread 筛选会保留在页面上，方便后续 im next 处理未读；不打开会话
   node zhaopin.mjs im next [--dry-run] [--json|--envelope]    打开第一条未读会话并读正文（打开即已读）
   node zhaopin.mjs im open --name <姓名> | --index N [--dry-run] [--json|--envelope]
@@ -2001,6 +2004,10 @@ async function imState(cdp) {
       const b = r.querySelector('.km-badge__item');
       const vis = b && getComputedStyle(b).display !== 'none';
       const unread = vis ? (Number((n(b.innerText).match(/\\d+/) || [])[0]) || 0) : 0;
+      const weakeningEl = r.querySelector('.im-session-item__unread--weakening')
+        || (b && b.closest('.im-session-item__unread--weakening'))
+        || (b && b.classList.contains('im-session-item__unread--weakening') ? b : null);
+      const isWeakening = unread > 0 && !!weakeningEl;
       const name = n((r.querySelector('.im-session-item__name-title') || {}).innerText || '');
       const job = n((r.querySelector('.im-session-item-subtitle__suffix') || {}).innerText || '');
       const sid = extractStableId(r);
@@ -2015,6 +2022,8 @@ async function imState(cdp) {
         msg: n((r.querySelector('.im-session-item__msg') || {}).innerText || ''),
         time: n((r.querySelector('.im-session-item__time') || {}).innerText || ''),
         unread,
+        unreadState: unread > 0 ? (isWeakening ? 'weakening' : 'active') : 'none',
+        isWeakening,
       };
     });
     const unreadRows = rows.filter((r) => r.unread > 0);
@@ -2155,6 +2164,7 @@ async function cmdImList(args) {
     limit: args.limit,
     maxScrolls: args.maxScrolls,
     unread: args.unread === true,
+    excludeWeakening: args.excludeWeakening === true,
   });
   const { cdp } = await connectCurrent(args);
   try {
@@ -2165,16 +2175,23 @@ async function cmdImList(args) {
 
     const acc = createImListAccumulator({ limit: opts.limit });
     let stopReason = 'empty';
+    let stoppedByWeakening = false;
     let scrolls = 0;
+    const pickRows = (items) => selectImListRows(items, {
+      unread: opts.unread,
+      excludeWeakening: opts.excludeWeakening,
+    });
 
     while (true) {
       const st = await imState(cdp);
-      const rows = opts.unread
-        ? st.items.filter((it) => Number(it.unread) > 0)
-        : st.items;
-      acc.addRows(rows);
+      const picked = pickRows(st.items);
+      acc.addRows(picked.rows);
       if (acc.reachedLimit()) {
         stopReason = 'limit';
+        break;
+      }
+      if (picked.boundary) {
+        stoppedByWeakening = true;
         break;
       }
 
@@ -2184,12 +2201,14 @@ async function cmdImList(args) {
       if (scrollState.atBottom) {
         await sleep(700);
         const st2 = await imState(cdp);
-        const rows2 = opts.unread
-          ? st2.items.filter((it) => Number(it.unread) > 0)
-          : st2.items;
-        acc.addRows(rows2);
+        const picked2 = pickRows(st2.items);
+        acc.addRows(picked2.rows);
         if (acc.reachedLimit()) {
           stopReason = 'limit';
+          break;
+        }
+        if (picked2.boundary) {
+          stoppedByWeakening = true;
           break;
         }
         const scrollState2 = await readImScrollState(cdp);
@@ -2210,6 +2229,7 @@ async function cmdImList(args) {
       await sleep(500);
     }
 
+    if (stoppedByWeakening) stopReason = 'weakening-boundary';
     const items = acc.items();
     const data = summarizeImItems(items);
     const meta = {
@@ -2218,6 +2238,8 @@ async function cmdImList(args) {
       stopReason,
       unreadOnly: opts.unread,
       filterUnread: opts.unread,
+      excludeWeakening: opts.excludeWeakening,
+      weakeningBoundary: stoppedByWeakening,
       collectedRows: acc.size,
       scrolls,
       limit: opts.limit,
@@ -2226,14 +2248,18 @@ async function cmdImList(args) {
     if (args.json || args.envelope) {
       emitJson(args, 'im list', data, meta);
     } else {
-      const filterText = opts.unread ? '仅未读' : '全部';
+      const filterText = opts.unread
+        ? (opts.excludeWeakening ? '仅未读（不含灰色历史）' : '仅未读')
+        : '全部';
       const statusText = stopReason === 'limit'
         ? `达到 --limit ${opts.limit} 截断`
         : stopReason === 'max-scrolls'
           ? `达到 --max-scrolls ${opts.maxScrolls} 截断`
-          : stopReason === 'empty'
-            ? '未读到会话'
-            : '已到列表底部';
+          : stopReason === 'weakening-boundary'
+            ? '遇到灰色历史未读，已停止'
+            : stopReason === 'empty'
+              ? '未读到会话'
+              : '已到列表底部';
       console.log(`会话列表（${filterText}）共 ${data.rows} 行｜未读 ${data.unreadRows} 行 / ${data.unreadTotal} 条｜${statusText}`);
       for (const it of items) console.log(formatImListItem(it));
     }
@@ -2503,7 +2529,7 @@ function buildCapabilities() {
       'im list': {
         write: false,
         browser: true,
-        note: '聊天列表只读滚动采集；--unread 启用平台未读筛选；--limit 默认 50；不打开会话、不标已读',
+        note: '聊天列表只读滚动采集；--unread 启用平台未读筛选；--exclude-weakening 排除灰色历史未读并在边界停止；--limit 默认 50；不打开会话、不标已读',
       },
       'im next': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },
       'im open': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },

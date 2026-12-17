@@ -110,3 +110,26 @@ test('channel maps job51 selector exit 3 to unified exit 6', () => {
   assert.equal(env.error.kind, 'selector_or_page');
   assert.equal(env.meta.sourceExit, 3);
 });
+
+
+test('channel zhaopin inbox routes --exclude-weakening to bounded im list and preserves child meta', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'channel-test-'));
+  const fake = fakeScript(
+    dir,
+    'zhaopin-weakening.mjs',
+    `const args = process.argv.slice(2);
+if (args[0] !== 'im' || args[1] !== 'list') process.exit(9);
+if (!args.includes('--exclude-weakening')) process.exit(8);
+console.log(JSON.stringify({
+  schemaVersion: 1, ok: true, channel: 'zhaopin', action: 'im list',
+  data: { rows: 1, unreadRows: 1, unreadTotal: 1, items: [{ index: 0, candidateId: 'z1', name: '张三', unread: 1, time: '09:30' }] },
+  meta: { total: 1, hasMore: false, stopReason: 'weakening-boundary', excludeWeakening: true },
+  error: null
+}));`,
+  );
+  const r = runChannel(['zhaopin', 'inbox', '--exclude-weakening'], { CHANNEL_ZHAOPIN_BIN: fake });
+  assert.equal(r.status, 0, r.stderr);
+  const env = JSON.parse(r.stdout);
+  assert.equal(env.ok, true);
+  assert.equal(env.meta.stopReason, 'weakening-boundary');
+});

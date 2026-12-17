@@ -25,3 +25,4 @@ test('job51 inbox list: --unread only keeps unread chat rows', () => {
   assert.equal(unread.length, 1);
   assert.equal(unread[0].cid, 'c1');
 });
+
