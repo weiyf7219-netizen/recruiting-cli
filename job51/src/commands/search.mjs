@@ -34,6 +34,169 @@ function findJson(text) {
   return null;
 }
 
+export const JOB51_EDU_OPTIONS = ['不限', '大专及以上', '本科及以上', '硕士及以上', '博士'];
+export const JOB51_EXP_OPTIONS = ['不限', '无经验', '1-3年', '3-5年', '5-10年', '10年及以上'];
+export const JOB51_AGE_OPTIONS = ['不限', '22岁及以下', '22-25岁', '25-30岁', '30-35岁', '35-45岁', '45岁及以上'];
+export const JOB51_ACTIVE_OPTIONS = ['1天内', '3天内', '1周内', '近1周', '近2周', '近1个月', '近2个月', '近6个月', '近1年', '1年及以上', '不限'];
+
+const compactFilter = (v) => String(v ?? '').trim().replace(/\s+/g, '');
+const dropResult = (warning) => ({ dropped: true, value: '', warning });
+
+function normalizeJob51Edu(raw) {
+  const compact = compactFilter(raw)
+    .replace(/[（(].*?[）)]$/g, '')
+    .replace(/^统招/, '')
+    .replace(/^全日制/, '');
+  if (!compact) throw new Error('51job --edu 不能为空');
+  const alias = {
+    '不限': '不限',
+    '大专': '大专及以上', '大专以上': '大专及以上', '大专及以上': '大专及以上',
+    '本科': '本科及以上', '本科以上': '本科及以上', '本科及以上': '本科及以上',
+    '硕士': '硕士及以上', '硕士以上': '硕士及以上', '硕士及以上': '硕士及以上', '硕士研究生': '硕士及以上',
+    '博士': '博士', '博士研究生': '博士',
+  };
+  if (alias[compact]) return alias[compact];
+  throw new Error(`51job --edu 取值无效：“${raw}”。可选：${JOB51_EDU_OPTIONS.join('|')}（也接受 大专/本科/硕士）`);
+}
+
+function normalizeJob51Exp(raw) {
+  const compact = compactFilter(raw).replace(/[～~]/g, '-');
+  if (!compact) throw new Error('51job --exp 不能为空');
+  if (compact === '不限') return { value: '不限' };
+  const alias = {
+    '无经验': '无经验', '应届': '无经验', '应届生': '无经验', '在校/应届': '无经验', '在校应届': '无经验',
+    '1-3': '1-3年', '1-3年': '1-3年',
+    '3-5': '3-5年', '3-5年': '3-5年',
+    '5-10': '5-10年', '5-10年': '5-10年',
+    '10年及以上': '10年及以上', '10年以上': '10年及以上', '10年或以上': '10年及以上', '10+': '10年及以上',
+  };
+  if (alias[compact]) return { value: alias[compact] };
+
+  const atLeast = compact.match(/^(\d{1,2})年?(?:及以上|或以上|以上|\+)$/);
+  if (atLeast) {
+    const n = Number(atLeast[1]);
+    if (n === 10) return { value: '10年及以上' };
+    if (n >= 0 && n <= 60) {
+      return dropResult(`工作经验「${raw}」无 51job 可精确表达档位（平台仅支持固定档），未传给平台，请用本地硬筛（可用：${JOB51_EXP_OPTIONS.join('|')}）`);
+    }
+  }
+  const range = compact.match(/^(\d{1,2})年?[-至到](\d{1,2})年?$/);
+  if (range) {
+    const low = Number(range[1]);
+    const high = Number(range[2]);
+    const key = `${low}-${high}`;
+    const preset = { '1-3': '1-3年', '3-5': '3-5年', '5-10': '5-10年' };
+    if (preset[key]) return { value: preset[key] };
+    if (Number.isInteger(low) && Number.isInteger(high) && low <= high) {
+      return dropResult(`工作经验区间「${raw}」无 51job 精确档位，未传给平台，请用本地硬筛（可用：${JOB51_EXP_OPTIONS.join('|')}）`);
+    }
+  }
+  const atMost = compact.match(/^(\d{1,2})年?(?:及以下|以下|以内)$/);
+  if (atMost) {
+    return dropResult(`工作经验「${raw}」无 51job 可精确表达档位，未传给平台，请用本地硬筛（可用：${JOB51_EXP_OPTIONS.join('|')}）`);
+  }
+  throw new Error(`51job --exp 取值无效：“${raw}”。可选：${JOB51_EXP_OPTIONS.join('|')}，或区间写法（如 3年及以上、3-8年；无精确档位时自动跳过并提示本地筛）`);
+}
+
+function normalizeJob51Age(raw) {
+  const compact = compactFilter(raw).replace(/[～~]/g, '-').replace(/，/g, '-');
+  if (!compact) throw new Error('51job --age 不能为空');
+  if (compact === '不限') return { value: '不限' };
+  const alias = {
+    '22岁及以下': '22岁及以下', '22岁以下': '22岁及以下', '22及以下': '22岁及以下',
+    '22-25': '22-25岁', '22-25岁': '22-25岁',
+    '25-30': '25-30岁', '25-30岁': '25-30岁',
+    '30-35': '30-35岁', '30-35岁': '30-35岁',
+    '35-45': '35-45岁', '35-45岁': '35-45岁',
+    '45岁及以上': '45岁及以上', '45岁以上': '45岁及以上', '45及以上': '45岁及以上',
+  };
+  if (alias[compact]) return { value: alias[compact] };
+
+  const atMost = compact.match(/^(\d{1,2})岁?(?:及以下|以下|以内)$/);
+  if (atMost) {
+    if (Number(atMost[1]) === 22) return { value: '22岁及以下' };
+    return dropResult(`年龄「${raw}」无 51job 精确档位，未传给平台，请用本地硬筛（可用：${JOB51_AGE_OPTIONS.join('|')}）`);
+  }
+  const atLeast = compact.match(/^(\d{1,2})岁?(?:及以上|或以上|以上|\+)$/);
+  if (atLeast) {
+    if (Number(atLeast[1]) === 45) return { value: '45岁及以上' };
+    return dropResult(`年龄「${raw}」无 51job 精确档位，未传给平台，请用本地硬筛（可用：${JOB51_AGE_OPTIONS.join('|')}）`);
+  }
+  const range = compact.match(/^(\d{1,2})岁?[-至到](\d{1,2})岁?$/);
+  if (range) {
+    const key = `${Number(range[1])}-${Number(range[2])}`;
+    const preset = { '22-25': '22-25岁', '25-30': '25-30岁', '30-35': '30-35岁', '35-45': '35-45岁' };
+    if (preset[key]) return { value: preset[key] };
+    return dropResult(`年龄「${raw}」无 51job 精确档位，未传给平台，请用本地硬筛（可用：${JOB51_AGE_OPTIONS.join('|')}）`);
+  }
+  throw new Error(`51job --age 取值无效：“${raw}”。可选：${JOB51_AGE_OPTIONS.join('|')}（如 25-30岁、45岁以上）`);
+}
+
+const JOB51_ACTIVE_ALIASES = {
+  '不限': '不限',
+  '1天内': '1天内', '1天内活跃': '1天内', '1天活跃': '1天内', '今日活跃': '1天内', '今天活跃': '1天内', '刚刚活跃': '1天内',
+  '3天内': '3天内', '3天内活跃': '3天内', '3日内活跃': '3天内', '近3天活跃': '3天内', '近3日活跃': '3天内',
+  '1周内': '1周内', '一周内活跃': '1周内', '7天内活跃': '1周内', '7日内活跃': '1周内',
+  '近1周': '近1周', '近1周活跃': '近1周', '近一周活跃': '近1周', '近7天活跃': '近1周', '近7日活跃': '近1周', '本周活跃': '近1周',
+  '近2周': '近2周', '近2周活跃': '近2周', '两周内活跃': '近2周', '14天内活跃': '近2周',
+  '近1个月': '近1个月', '近1个月活跃': '近1个月', '近一个月活跃': '近1个月', '近30天活跃': '近1个月', '近30日活跃': '近1个月', '30天内活跃': '近1个月', '30日内活跃': '近1个月', '本月活跃': '近1个月', '1个月内活跃': '近1个月',
+  '近2个月': '近2个月', '近2个月活跃': '近2个月', '两个月内活跃': '近2个月',
+  '近6个月': '近6个月', '近6个月活跃': '近6个月', '半年内活跃': '近6个月',
+  '近1年': '近1年', '近1年活跃': '近1年', '近一年活跃': '近1年', '一年内活跃': '近1年', '1年内活跃': '近1年',
+  '1年及以上': '1年及以上', '1年以上': '1年及以上', '1年或以上': '1年及以上',
+};
+
+function normalizeJob51Active(raw) {
+  const compact = compactFilter(raw);
+  if (!compact) throw new Error('51job --active 不能为空');
+  const mapped = JOB51_ACTIVE_ALIASES[compact];
+  if (mapped) return mapped;
+  throw new Error(`51job --active 取值无效：“${raw}”。可选：${JOB51_ACTIVE_OPTIONS.join('|')}（也接受 30天内活跃/今日活跃 等计划写法）`);
+}
+
+const JOB51_FILTER_NORMALIZERS = {
+  edu: (raw) => ({ value: normalizeJob51Edu(raw) }),
+  exp: normalizeJob51Exp,
+  age: normalizeJob51Age,
+  active: (raw) => ({ value: normalizeJob51Active(raw) }),
+};
+
+function readOptionValue(args, index, inline, flag) {
+  if (inline !== undefined) {
+    if (inline === '') throw new Error(`--${flag} 不能为空`);
+    return { value: inline, nextIndex: index };
+  }
+  const value = args[index + 1];
+  if (value === undefined || value.startsWith('--')) throw new Error(`--${flag} 缺少参数`);
+  return { value, nextIndex: index + 1 };
+}
+
+/**
+ * 把计划写法归一化为官方 51job search 可接受的参数；
+ * 无法精确表达的经验/年龄区间会从参数中移除并在 warnings 中提示本地硬筛。
+ */
+export function normalizeJob51FilterArgs(rawArgs = []) {
+  const out = [];
+  const warnings = [];
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const a = rawArgs[i];
+    if (typeof a !== 'string' || !a.startsWith('--')) { out.push(a); continue; }
+    const eq = a.indexOf('=');
+    const flag = eq >= 0 ? a.slice(2, eq) : a.slice(2);
+    const normalizer = JOB51_FILTER_NORMALIZERS[flag];
+    if (!normalizer) { out.push(a); continue; }
+    const { value, nextIndex } = readOptionValue(rawArgs, i, eq >= 0 ? a.slice(eq + 1) : undefined, flag);
+    i = nextIndex;
+    const normalized = normalizer(value);
+    if (normalized.dropped) {
+      if (normalized.warning) warnings.push(normalized.warning);
+      continue;
+    }
+    out.push(`--${flag}`, normalized.value);
+  }
+  return { args: out, warnings };
+}
+
 export function extractPageArgs(rawArgs = []) {
   let page = 1;
   const args = [];
@@ -269,8 +432,16 @@ export function humanSearch(data) {
 }
 
 export async function search(rawArgs, { json = false } = {}) {
-  const { page, args } = extractPageArgs(rawArgs);
+  const { page, args: pageArgs } = extractPageArgs(rawArgs);
   const pageNo = page;
+  let args = pageArgs;
+  try {
+    const normalized = normalizeJob51FilterArgs(pageArgs);
+    args = normalized.args;
+    for (const warning of normalized.warnings) process.stderr.write(`提示：${warning}\n`);
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e), 2);
+  }
   if (!Number.isInteger(pageNo) || pageNo < 1) fail('--page 必须是正整数', 2);
 
   // 第 1 页保持官方输出原样（不改变既有 51job search 行为）。

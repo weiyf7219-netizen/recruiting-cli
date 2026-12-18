@@ -16,6 +16,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { enrichItems } from './card-parse.mjs';
+import { resolveZhaopinSearchFilters } from './search-filters.mjs';
 import {
   createImListAccumulator,
   selectImListRows,
@@ -1070,8 +1071,9 @@ function printHelp() {
                                          扫描当前页候选人卡片（含 iframe，附加结构化履历）
   node zhaopin.mjs search --keyword <词> --job <岗位> [--city 深圳] [--active 近3天] [--edu 本科及以上] [--hide-communicated] [--exp 3-5年] [--age 25-30] [--school 统招] [--out f] [--json|--envelope]
                                          先选岗位+关键词搜索，再设活跃度与其他筛选后扫描；每次先清空该职位回放的旧筛选（--job 必填）；--hide-communicated 勾选页面「未聊过」过滤已聊
-  node zhaopin.mjs search ... --exp-custom "3-8"   工作年限自定义区间（两端单位自动补“年”，可为 不限/无经验；如 3年及以上写 "3-不限"）
-  node zhaopin.mjs search ... --age-custom "25,35"  年龄自定义区间（单位“岁”，逗号或短横均可；如 40岁及以下写 "不限,40"）
+                                         --edu/--exp/--age/--active 直接传计划原值，CLI 自动转平台预设或自定义区间（如 3年及以上→3-不限、40岁及以下→不限,40、30天内活跃→近1个月）
+  node zhaopin.mjs search ... --exp-custom "3-8"   工作年限显式自定义区间（兼容高级用法；一般直接传 --exp "3年及以上"）
+  node zhaopin.mjs search ... --age-custom "25,35"  年龄显式自定义区间（逗号或短横均可；一般直接传 --age "40岁及以下"）
   node zhaopin.mjs next [--city 深圳] [--hide-communicated] [--out f] [--json|--envelope]  翻到下一页并重新扫描（当前 DOM，不跨页）；带 --hide-communicated 会校验「未聊过」仍勾选
   node zhaopin.mjs im status [--json|--envelope]     聊天页：当前 DOM 会话行 + 未读角标 + 当前会话
   node zhaopin.mjs im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]
@@ -1588,7 +1590,19 @@ async function cmdSearch(args) {
   if (!kw) throw new Error('用法: zhaopin search --keyword "<关键词>" --job "<岗位名>" --city "<城市>" [--active 近3天] [--edu 本科及以上] [--hide-communicated] [--exp 3-5年] [--exp-custom "3-5"] [--age 25-30] [--age-custom "25,35"] [--out file] [--json]');
   if (!args.job) throw new Error('必须提供 --job（智联搜索不允许“不限职位”）');
   const jobKey = String(args.job || '').replace(/\s+/g, '');
-  const activeText = args.active || '近3天';
+  const filters = resolveZhaopinSearchFilters({
+    edu: args.edu,
+    exp: args.exp,
+    expCustom: args.expCustom,
+    age: args.age,
+    ageCustom: args.ageCustom,
+    active: args.active,
+  });
+  const activeText = filters.active;
+  const expPreset = filters.exp.mode === 'preset' ? filters.exp.value : '';
+  const expCustom = filters.exp.mode === 'custom' ? filters.exp.value : '';
+  const agePreset = filters.age.mode === 'preset' ? filters.age.value : '';
+  const ageCustom = filters.age.mode === 'custom' ? filters.age.value : '';
   const { cdp } = await connectCurrent(args);
   try {
     const here = await evaluate(cdp, 'location.href', 10000);
@@ -1717,18 +1731,18 @@ async function cmdSearch(args) {
       const activePicked = await evaluate(cdp, `(() => {
         const opts = Array.from(document.querySelectorAll('.km-option')).filter((e) => e.offsetParent);
         const el = opts.find((e) => (e.innerText || '').trim() === ${JSON.stringify(activeText)});
-        if (!el) return { ok: false, reason: '活跃时间下拉里没有 ' + ${JSON.stringify(activeText)} };
+        if (!el) return { ok: false, reason: '活跃时间下拉里没有 ' + ${JSON.stringify(activeText)}, options: [...new Set(opts.map((o) => (o.innerText || '').trim()).filter(Boolean))] };
         el.click();
         return { ok: true };
       })()`, 15000);
-      if (!activePicked.ok) throw new Error(activePicked.reason);
+      if (!activePicked.ok) throw new Error(`${activePicked.reason}${activePicked.options?.length ? '；页面可选：' + activePicked.options.join(' / ') : ''}`);
       await sleep(2000);
     }
 
     const wanted = [
-      ['.search-education-new__selector-item', args.edu],
-      ['.search-work-year-new .button-group__list-item', args.exp],
-      ['.search-age-new .button-group__list-item', args.age],
+      ['.search-education-new__selector-item', filters.edu],
+      ['.search-work-year-new .button-group__list-item', expPreset],
+      ['.search-age-new .button-group__list-item', agePreset],
       ['.search-school-nature-new__item', args.school],
     ].flatMap(([sel, val]) =>
       String(val || '')
@@ -1739,16 +1753,28 @@ async function cmdSearch(args) {
     );
     let applied = [];
     if (wanted.length) {
-      applied = await evaluate(cdp, `(() => {
+      const appliedResult = await evaluate(cdp, `(() => {
         const wanted = ${JSON.stringify(wanted)};
         const out = [];
+        const missing = [];
+        const available = {};
         for (const w of wanted) {
-          const el = Array.from(document.querySelectorAll(w.sel)).filter((e) => e.offsetParent)
-            .find((e) => (e.innerText || '').trim() === w.t);
-          if (el) { el.click(); out.push(w.t); } else out.push('MISS:' + w.t);
+          const els = Array.from(document.querySelectorAll(w.sel)).filter((e) => e.offsetParent);
+          const el = els.find((e) => (e.innerText || '').trim() === w.t);
+          if (el) { el.click(); out.push(w.t); }
+          else {
+            missing.push(w.t);
+            available[w.sel] = [...new Set(els.map((e) => (e.innerText || '').trim()).filter(Boolean))];
+          }
         }
-        return out;
+        return { applied: out, missing, available };
       })()`, 20000);
+      applied = Array.isArray(appliedResult?.applied) ? appliedResult.applied : [];
+      if (appliedResult?.missing?.length) {
+        const detail = Object.entries(appliedResult.available || {})
+          .map(([sel, values]) => `${sel}: ${values.join(' / ')}`).join('；');
+        throw new Error(`智联搜索筛选项不存在：${appliedResult.missing.join('、')}${detail ? `；页面可选：${detail}` : ''}`);
+      }
       console.error('筛选：' + applied.join(', '));
       await sleep(3500);
     }
@@ -1774,7 +1800,7 @@ async function cmdSearch(args) {
         if (!opened) throw new Error(`${groupSel} 里没有「自定义」项`);
         await sleep(1300);
       }
-      const parts = String(spec).split(/[-,~]/).map((s) => s.trim()).filter(Boolean);
+      const parts = String(spec).split(/[-,~，～至到]/).map((s) => s.trim()).filter(Boolean);
       if (parts.length !== 2) throw new Error(`区间需要两端，如 "3-5"（收到：${spec}）`);
       const toText = (v) => {
         const t = String(v);
@@ -1816,8 +1842,8 @@ async function cmdSearch(args) {
     };
 
     const customs = [];
-    if (args.expCustom) customs.push('年限 ' + (await setCustom('.search-work-year-new', args.expCustom, '年')).join('~'));
-    if (args.ageCustom) customs.push('年龄 ' + (await setCustom('.search-age-new', args.ageCustom, '岁')).join('~'));
+    if (expCustom) customs.push('年限 ' + (await setCustom('.search-work-year-new', expCustom, '年')).join('~'));
+    if (ageCustom) customs.push('年龄 ' + (await setCustom('.search-age-new', ageCustom, '岁')).join('~'));
 
     const hideResult = await ensureHideCommunicated(cdp, !!args.hideCommunicated);
 
@@ -1855,13 +1881,13 @@ async function cmdSearch(args) {
           job: args.job,
           city: args.city || null,
           active: activeText,
-          edu: args.edu || null,
+          edu: filters.edu || null,
           hideCommunicated: !!args.hideCommunicated,
-          exp: args.exp || null,
-          age: args.age || null,
+          exp: expPreset || null,
+          age: agePreset || null,
           school: args.school || null,
-          expCustom: args.expCustom || null,
-          ageCustom: args.ageCustom || null,
+          expCustom: expCustom || null,
+          ageCustom: ageCustom || null,
         },
         applied,
         requested: wanted.map((w) => w.t),
