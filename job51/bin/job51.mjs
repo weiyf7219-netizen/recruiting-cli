@@ -19,6 +19,7 @@ import * as inbox from '../src/commands/inbox.mjs';
 import { attachChat, attachDetail, humanAttach, humanAttachDetail } from '../src/commands/attach.mjs';
 import { resumePdf, humanResume } from '../src/commands/resume.mjs';
 import { invite, humanInvite } from '../src/commands/invite.mjs';
+import { search } from '../src/commands/search.mjs';
 import { openChat } from '../src/core/cdp.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,6 +41,13 @@ async function main() {
   if (cmd === 'capabilities') {
     process.stdout.write(JSON.stringify(buildCapabilities(VERSION), null, 2) + '\n');
     return 0;
+  }
+
+  if (cmd === 'search') {
+    const rawArgs = process.argv.slice(2);
+    const at = rawArgs.indexOf('search');
+    const result = await search(rawArgs.slice(at >= 0 ? at + 1 : 0), { json: flags.json === true });
+    return result;
   }
 
   const key = sub ? `${cmd} ${sub}` : cmd;
@@ -121,7 +129,7 @@ async function main() {
 
   if (NOT_READY[key]) fail(`${key} 尚未实现（${NOT_READY[key]}）`, 2);
 
-  fail(`未知命令：${key}\n可用：inbox count|next|status|list|open / attach-chat / attach-detail / resume / invite / capabilities`, 2);
+  fail(`未知命令：${key}\n可用：search / inbox count|next|status|list|open / attach-chat / attach-detail / resume / invite / capabilities`, 2);
 }
 
 main().then(

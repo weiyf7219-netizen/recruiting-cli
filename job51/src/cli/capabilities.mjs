@@ -14,6 +14,7 @@ export function buildCapabilities(version) {
     },
     commands: {
       preflight: { write: false, browser: true, note: '端口 + 标签页' },
+      search: { write: false, browser: true, note: '转发官方 51job search；--page N 读取指定页（默认 1 保持官方原样）；页面状态不可用时回退官方 --all 切片' },
       'inbox count': { write: false, browser: true },
       'inbox status': { write: false, browser: true },
       'inbox list': { write: false, browser: true, note: '全量会话行；--unread 只看未读聊天行；不打开、不标已读' },

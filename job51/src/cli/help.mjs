@@ -6,6 +6,10 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
 用法
   job51 <命令> [参数] [--json]
 
+搜索（转发官方 51job-cli，补页参数）
+  search [关键词|--position 岗位] [官方筛选参数] [--page N]
+                         默认第 1 页直接走官方；--page N 尝试翻到第 N 页（每页约 50 人）
+
 人才沟通（逐人闭环；打开会话即已读，不可逆）
   inbox count            未读 / 已读未回 / 会话行数
   inbox next             下一个人：行字段 + 正文（--dry-run 只看不点）
@@ -35,4 +39,5 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
 官方命令直接用 51job（本包不重复实现）
   51job login | search | greet | recommend | chat | send
   51job positions | talent-detail | preview | doctor | shutdown
+（搜索分页参数请用 job51 search ... --page N）
 `;

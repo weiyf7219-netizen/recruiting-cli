@@ -20,6 +20,7 @@ npm link                    # 之后可直接敲 job51
 
 | 命令 | 作用 | 读写 | 状态 |
 |---|---|---|---|
+| `search [关键词] [官方筛选参数] [--page N]` | 转发官方 `51job search`；`--page 1` 完全保持官方行为；`--page N` 通过官方登录页翻到第 N 页（每页约 50 人；页面状态不可用时回退官方 `--all` 切片） | 只读 | 已实现 |
 | `inbox count` | 新招呼 / 已读未回 / 会话行数 | 只读 | 已实现 |
 | `inbox next` | 打开第一条未读角标会话，返回正文（`--dry-run` 只看不点） | **打开即已读** | 已实现 |
 | `inbox status` | 未读角标行/条数 + 已读未回 + 平台推荐行数 | 只读 | 已实现 |
@@ -39,6 +40,12 @@ npm link                    # 之后可直接敲 job51
 51job greet --name 张三 --job 电装工程师
 51job positions --json
 51job talent-detail --name 李四 --job 电装工程师
+```
+
+分页搜索用 `job51 search`：
+
+```bash
+job51 search "硬件工程师" --city 深圳 --page 2 --json
 ```
 
 ## 自检

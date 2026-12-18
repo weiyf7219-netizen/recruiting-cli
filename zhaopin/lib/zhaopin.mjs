@@ -1414,6 +1414,19 @@ async function cmdGreet(args, { clickOnly = false } = {}) {
   }
 }
 
+function filterItemsByCity(items, city) {
+  const raw = String(city || '').trim();
+  if (!raw || /^(不限|全国)$/.test(raw)) return { items, info: null };
+  const wanted = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  if (!wanted.length) return { items, info: null };
+  const before = items.length;
+  const filtered = items.filter((it) => {
+    const hay = [it.desiredCity, it.city, it.expectation, it.text].filter(Boolean).join(' ');
+    return wanted.some((c) => hay.includes(c));
+  });
+  return { items: filtered, info: { city: raw, mode: 'local_desired_city', before, after: filtered.length } };
+}
+
 async function cmdNext(args) {
   const { cdp } = await connectCurrent(args);
   try {
@@ -1476,6 +1489,9 @@ async function cmdNext(args) {
       45000,
     );
     result.items = enrichItems(result.items);
+    const cityResult = filterItemsByCity(result.items, args.city);
+    result.items = cityResult.items;
+    result.diagnostics = { ...(result.diagnostics || {}), cityFilter: cityResult.info };
     if (args.out) {
       fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
       fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
@@ -1500,7 +1516,7 @@ async function cmdNext(args) {
 
 async function cmdSearch(args) {
   const kw = args.keyword || args._[1];
-  if (!kw) throw new Error('用法: zhaopin search --keyword "<关键词>" --job "<岗位名>" [--active 近3天] [--edu 本科及以上] [--exp 3-5年] [--exp-custom "3-5"] [--age 25-30] [--age-custom "25,35"] [--out file] [--json]');
+  if (!kw) throw new Error('用法: zhaopin search --keyword "<关键词>" --job "<岗位名>" --city "<城市>" [--active 近3天] [--edu 本科及以上] [--exp 3-5年] [--exp-custom "3-5"] [--age 25-30] [--age-custom "25,35"] [--out file] [--json]');
   if (!args.job) throw new Error('必须提供 --job（智联搜索不允许“不限职位”）');
   const jobKey = String(args.job || '').replace(/\s+/g, '');
   const activeText = args.active || '近3天';
@@ -1749,6 +1765,9 @@ async function cmdSearch(args) {
       45000,
     );
     result.items = enrichItems(result.items);
+    const cityResult = filterItemsByCity(result.items, args.city);
+    result.items = cityResult.items;
+    result.diagnostics = { ...(result.diagnostics || {}), cityFilter: cityResult.info };
     if (args.out) {
       fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
       fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
@@ -1762,6 +1781,7 @@ async function cmdSearch(args) {
         effective: {
           keyword: kw,
           job: args.job,
+          city: args.city || null,
           active: activeText,
           edu: args.edu || null,
           exp: args.exp || null,
@@ -2522,7 +2542,7 @@ function buildCapabilities() {
         write: false,
         browser: true,
         filters: ['keyword', 'job', 'city', 'active', 'edu', 'exp', 'exp-custom', 'age', 'age-custom', 'school'],
-        note: '每次先清空该职位回放的旧筛选，再设本次条件',
+        note: '每次先清空该职位回放的旧筛选，再设本次条件；--city 按期望城市做本地筛选；不支持已看/已沟通参数',
       },
       next: { write: false, browser: true },
       'im status': { write: false, browser: true },

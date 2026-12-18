@@ -23,8 +23,8 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `doctor` | 环境 + 页面 + 选择器自检 | 否 |
 | `open <recommend\|search\|im\|jobs\|home\|URL>` | 打开页面 | 否 |
 | `scan [--json|--envelope]` | 扫当前页候选人卡片 | 否 |
-| `search --keyword <词> --job <岗位> [筛选] [--json|--envelope]` | 选岗位 + 搜索 + 筛选后扫描（每次先清空该职位回放的旧筛选；活跃度默认 `近3天`，会回显） | 否 |
-| `next [--json|--envelope]` | 翻下一页并重扫 | 否 |
+| `search --keyword <词> --job <岗位> --city <期望城市> [筛选] [--json|--envelope]` | 选岗位 + 搜索 + 筛选后扫描（每次先清空该职位回放的旧筛选；活跃度默认 `近3天`，会回显；`--city` 按期望城市做本地筛选） | 否 |
+| `next [--city <期望城市>] [--json|--envelope]` | 翻下一页并重扫（平台筛选沿用；传入 `--city` 时重新按期望城市本地筛选） | 否 |
 | `im status [--json|--envelope]` | 聊天页当前 DOM：会话行 + 未读角标 + 当前会话 | 否 |
 | `im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]` | 聊天页受控滚动采集；默认 `limit=50`，可只读未读行；`--exclude-weakening` 排除灰色历史未读并在边界停止；不打开会话 | 否 |
 | `im next [--dry-run] [--json|--envelope]` | 打开第一条未读会话，读正文 + 右侧简历 | **是**（打开即已读） |
@@ -38,6 +38,8 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `version` / `capabilities` | 版本 / 静态能力清单（JSON，不连浏览器） | 否 |
 
 `--exp` / `--age` 只认平台预设档位（如 `3-5年`、`25-30`）；要开区间用 `--exp-custom "3-8"` / `--age-custom "25,35"`（内部先点「自定义」，再选两端；单位自动补「年」/「岁」）。
+
+`--city` 按候选人期望城市做本地筛选（智联 CLI 当前未封装平台城市下拉）；必须是具体城市（如 `深圳`），不要把省级名称当城市。`--active` 默认 `近3天`，其他值必须是平台下拉完整文案。
 
 ## 输出与稳定 ID
 
