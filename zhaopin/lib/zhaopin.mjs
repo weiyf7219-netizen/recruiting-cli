@@ -1070,8 +1070,8 @@ function printHelp() {
                                          扫描当前页候选人卡片（含 iframe，附加结构化履历）
   node zhaopin.mjs search --keyword <词> --job <岗位> [--city 深圳] [--active 近3天] [--edu 本科及以上] [--hide-communicated] [--exp 3-5年] [--age 25-30] [--school 统招] [--out f] [--json|--envelope]
                                          先选岗位+关键词搜索，再设活跃度与其他筛选后扫描；每次先清空该职位回放的旧筛选（--job 必填）；--hide-communicated 勾选页面「未聊过」过滤已聊
-  node zhaopin.mjs search ... --exp-custom "3-8"   工作年限自定义区间（两端单位自动补“年”，可为 不限/无经验）
-  node zhaopin.mjs search ... --age-custom "25,35"  年龄自定义区间（单位“岁”，逗号或短横均可）
+  node zhaopin.mjs search ... --exp-custom "3-8"   工作年限自定义区间（两端单位自动补“年”，可为 不限/无经验；如 3年及以上写 "3-不限"）
+  node zhaopin.mjs search ... --age-custom "25,35"  年龄自定义区间（单位“岁”，逗号或短横均可；如 40岁及以下写 "不限,40"）
   node zhaopin.mjs next [--city 深圳] [--hide-communicated] [--out f] [--json|--envelope]  翻到下一页并重新扫描（当前 DOM，不跨页）；带 --hide-communicated 会校验「未聊过」仍勾选
   node zhaopin.mjs im status [--json|--envelope]     聊天页：当前 DOM 会话行 + 未读角标 + 当前会话
   node zhaopin.mjs im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]
