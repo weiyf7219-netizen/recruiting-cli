@@ -1544,6 +1544,12 @@ async function cmdNext(args) {
     }
     if (!changed) console.error('提示：翻页后首张卡片未变化，可能仍在加载或已到末页。');
     await sleep(1200);
+    if (args.hideCommunicated) {
+      const cur = await readHideCommunicatedState(cdp);
+      if (!cur.found) throw new Error('翻页后未找到「未聊过」筛选（过滤已聊）');
+      if (!cur.checked) throw new Error('翻页后「未聊过」筛选未保持勾选；请重新运行 zhaopin search ... --hide-communicated');
+      hideState = { found: true, requested: true, checked: true, clicked: false };
+    }
 
     const result = await evaluate(
       cdp,
