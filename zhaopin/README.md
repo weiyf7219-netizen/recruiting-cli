@@ -23,8 +23,8 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `doctor` | 环境 + 页面 + 选择器自检 | 否 |
 | `open <recommend\|search\|im\|jobs\|home\|URL>` | 打开页面 | 否 |
 | `scan [--json|--envelope]` | 扫当前页候选人卡片 | 否 |
-| `search --keyword <词> --job <岗位> --city <期望城市> [筛选] [--json|--envelope]` | 选岗位 + 搜索 + 筛选后扫描（每次先清空该职位回放的旧筛选；活跃度默认 `近3天`，会回显；`--city` 按期望城市做本地筛选） | 否 |
-| `next [--city <期望城市>] [--json|--envelope]` | 翻下一页并重扫（平台筛选沿用；传入 `--city` 时重新按期望城市本地筛选） | 否 |
+| `search --keyword <词> --job <岗位> --city <期望城市> [--edu 本科及以上] [--active 近3天] [--hide-communicated] [筛选] [--json|--envelope]` | 选岗位 + 搜索 + 筛选后扫描（每次先清空该职位回放的旧筛选；`--city` 按期望城市做本地筛选；`--hide-communicated` 勾选页面「未聊过」过滤已聊） | 否 |
+| `next [--city <期望城市>] [--hide-communicated] [--json|--envelope]` | 翻下一页并重扫（平台筛选沿用；传入 `--city` 时重新按期望城市本地筛选；带 `--hide-communicated` 校验「未聊过」仍勾选） | 否 |
 | `im status [--json|--envelope]` | 聊天页当前 DOM：会话行 + 未读角标 + 当前会话 | 否 |
 | `im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]` | 聊天页受控滚动采集；默认 `limit=50`，可只读未读行；`--exclude-weakening` 排除灰色历史未读并在边界停止；不打开会话 | 否 |
 | `im next [--dry-run] [--json|--envelope]` | 打开第一条未读会话，读正文 + 右侧简历 | **是**（打开即已读） |
@@ -39,7 +39,7 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 
 `--exp` / `--age` 只认平台预设档位（如 `3-5年`、`25-30`）；要开区间用 `--exp-custom "3-8"` / `--age-custom "25,35"`（内部先点「自定义」，再选两端；单位自动补「年」/「岁」）。
 
-`--city` 按候选人期望城市做本地筛选（智联 CLI 当前未封装平台城市下拉）；必须是具体城市（如 `深圳`），不要把省级名称当城市。`--active` 默认 `近3天`，其他值必须是平台下拉完整文案。
+`--city` 按候选人期望城市做本地筛选（智联 CLI 当前未封装平台城市下拉）；必须是具体城市（如 `深圳`），不要把省级名称当城市。`--active` 默认 `近3天`，其他值必须是平台下拉完整文案。`--hide-communicated` 对应页面排序栏的「未聊过」复选框，用于过滤已聊候选人；`search` 会按该开关设置勾选状态，找不到或未生效直接报错；`next --hide-communicated` 只校验勾选仍保持。
 
 ## 输出与稳定 ID
 
@@ -60,7 +60,7 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 - 写动作默认 dry-run，必须 `--confirm`。
 - 一次只点一个人。
 - 只读 DOM，不猜业务接口；平台改版先用 `doctor` / `scan` 定位。
-- `search` 每次从干净态开始：选岗位后先点「清空筛选」（平台会按职位回放上次条件），再设活跃度与其他筛选，并在 stderr 回显完整生效条件。
+- `search` 每次从干净态开始：选岗位后先点「清空筛选」（平台会按职位回放上次条件），再设活跃度、学历、过滤已聊等筛选，并在 stderr 回显完整生效条件。
 - 聊天页与 51job 一样**打开即已读**（实测角标 1 → 0）；`im` 只做逐条，不做全量打开。
 - `im list` 会在 CLI 内部滚动虚拟列表并去重，不会把整页文本倒给调用方；适合按 `--limit` 分批读取未读；`--unread` 会启用页面上的「未读」筛选并保留，后续可直接用 `im next` 处理；`--exclude-weakening` 排除了灰色历史未读；不打开会话、不改平台数据。
 - 聊天页目前只读：不发消息、不发「要附件简历」（那是写动作）。

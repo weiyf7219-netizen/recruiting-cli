@@ -97,6 +97,7 @@ function parseArgs(argv) {
     else if (a === '--edu') args.edu = argv[++i];
     else if (a === '--exp') args.exp = argv[++i];
     else if (a === '--age') args.age = argv[++i];
+    else if (a === '--hide-communicated') args.hideCommunicated = true;
     else if (a === '--exp-custom') args.expCustom = argv[++i];
     else if (a === '--age-custom') args.ageCustom = argv[++i];
     else if (a === '--school') args.school = argv[++i];
@@ -1067,11 +1068,11 @@ function printHelp() {
   node zhaopin.mjs open <page|url>       打开 recommend / search / im / jobs / home 或任意 URL
   node zhaopin.mjs scan [--json|--envelope] [--out f] [--limit n]
                                          扫描当前页候选人卡片（含 iframe，附加结构化履历）
-  node zhaopin.mjs search --keyword <词> --job <岗位> [--active 近3天] [--edu 本科及以上] [--exp 3-5年] [--age 25-30] [--school 统招] [--out f] [--json|--envelope]
-                                         先选岗位+关键词搜索，再设活跃度与其他筛选后扫描；每次先清空该职位回放的旧筛选（--job 必填）
+  node zhaopin.mjs search --keyword <词> --job <岗位> [--city 深圳] [--active 近3天] [--edu 本科及以上] [--hide-communicated] [--exp 3-5年] [--age 25-30] [--school 统招] [--out f] [--json|--envelope]
+                                         先选岗位+关键词搜索，再设活跃度与其他筛选后扫描；每次先清空该职位回放的旧筛选（--job 必填）；--hide-communicated 勾选页面「未聊过」过滤已聊
   node zhaopin.mjs search ... --exp-custom "3-8"   工作年限自定义区间（两端单位自动补“年”，可为 不限/无经验）
   node zhaopin.mjs search ... --age-custom "25,35"  年龄自定义区间（单位“岁”，逗号或短横均可）
-  node zhaopin.mjs next [--out f] [--json|--envelope]  翻到下一页并重新扫描（当前 DOM，不跨页）
+  node zhaopin.mjs next [--city 深圳] [--hide-communicated] [--out f] [--json|--envelope]  翻到下一页并重新扫描（当前 DOM，不跨页）；带 --hide-communicated 会校验「未聊过」仍勾选
   node zhaopin.mjs im status [--json|--envelope]     聊天页：当前 DOM 会话行 + 未读角标 + 当前会话
   node zhaopin.mjs im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]
                                          聊天列表只读滚动采集（默认 limit=50）；--unread 启用平台「未读」筛选；
@@ -1427,9 +1428,70 @@ function filterItemsByCity(items, city) {
   return { items: filtered, info: { city: raw, mode: 'local_desired_city', before, after: filtered.length } };
 }
 
+async function readHideCommunicatedState(cdp) {
+  return evaluate(cdp, `(() => {
+    const vis = (e) => e && e.offsetParent !== null && e.getBoundingClientRect().height > 0;
+    const boxes = Array.from(document.querySelectorAll('.search-filter-new-action .km-checkbox')).filter(vis);
+    const box = boxes.find((el) => {
+      const label = ((el.querySelector('.km-checkbox__label')?.innerText || el.innerText || '').replace(/\\s+/g, ' ')).trim();
+      return label === '未聊过';
+    });
+    if (!box) return { found: false, checked: false };
+    return {
+      found: true,
+      checked: box.classList.contains('km-checkbox--checked') || !!box.querySelector('input:checked'),
+    };
+  })()`, 15000);
+}
+
+async function ensureHideCommunicated(cdp, enabled) {
+  const initial = await readHideCommunicatedState(cdp);
+  if (!initial.found) {
+    if (enabled) throw new Error('未找到「未聊过」筛选（过滤已聊）');
+    return { found: false, requested: false, checked: false, clicked: false };
+  }
+  if (initial.checked === enabled) {
+    return { found: true, requested: enabled, checked: initial.checked, clicked: false };
+  }
+  const clicked = await evaluate(cdp, `(() => {
+    const vis = (e) => e && e.offsetParent !== null && e.getBoundingClientRect().height > 0;
+    const boxes = Array.from(document.querySelectorAll('.search-filter-new-action .km-checkbox')).filter(vis);
+    const box = boxes.find((el) => {
+      const label = ((el.querySelector('.km-checkbox__label')?.innerText || el.innerText || '').replace(/\\s+/g, ' ')).trim();
+      return label === '未聊过';
+    });
+    if (!box) return { ok: false, reason: '未找到「未聊过」筛选' };
+    const input = box.querySelector('input[type="checkbox"]');
+    if (input) input.click();
+    else (box.querySelector('.km-checkbox__label') || box).click();
+    return { ok: true };
+  })()`, 15000);
+  if (!clicked.ok) throw new Error(clicked.reason || '点击「未聊过」筛选失败');
+  let now = initial.checked;
+  for (let i = 0; i < 15; i += 1) {
+    await sleep(400);
+    const cur = await readHideCommunicatedState(cdp);
+    if (!cur.found) break;
+    now = cur.checked;
+    if (now === enabled) break;
+  }
+  if (now !== enabled) {
+    throw new Error(`「未聊过」筛选未生效（期望=${enabled ? '勾选' : '取消勾选'}）`);
+  }
+  await sleep(1200);
+  return { found: true, requested: enabled, checked: now, clicked: true };
+}
+
 async function cmdNext(args) {
   const { cdp } = await connectCurrent(args);
   try {
+    let hideState = null;
+    if (args.hideCommunicated) {
+      const cur = await readHideCommunicatedState(cdp);
+      if (!cur.found) throw new Error('未找到「未聊过」筛选（过滤已聊）');
+      if (!cur.checked) throw new Error('「未聊过」筛选未保持勾选；请重新运行 zhaopin search ... --hide-communicated');
+      hideState = { found: true, requested: true, checked: true, clicked: false };
+    }
     const readFirst = () =>
       evaluate(
         cdp,
@@ -1492,6 +1554,7 @@ async function cmdNext(args) {
     const cityResult = filterItemsByCity(result.items, args.city);
     result.items = cityResult.items;
     result.diagnostics = { ...(result.diagnostics || {}), cityFilter: cityResult.info };
+    if (hideState) result.diagnostics = { ...result.diagnostics, hideCommunicated: hideState };
     if (args.out) {
       fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
       fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
@@ -1516,7 +1579,7 @@ async function cmdNext(args) {
 
 async function cmdSearch(args) {
   const kw = args.keyword || args._[1];
-  if (!kw) throw new Error('用法: zhaopin search --keyword "<关键词>" --job "<岗位名>" --city "<城市>" [--active 近3天] [--edu 本科及以上] [--exp 3-5年] [--exp-custom "3-5"] [--age 25-30] [--age-custom "25,35"] [--out file] [--json]');
+  if (!kw) throw new Error('用法: zhaopin search --keyword "<关键词>" --job "<岗位名>" --city "<城市>" [--active 近3天] [--edu 本科及以上] [--hide-communicated] [--exp 3-5年] [--exp-custom "3-5"] [--age 25-30] [--age-custom "25,35"] [--out file] [--json]');
   if (!args.job) throw new Error('必须提供 --job（智联搜索不允许“不限职位”）');
   const jobKey = String(args.job || '').replace(/\s+/g, '');
   const activeText = args.active || '近3天';
@@ -1750,12 +1813,15 @@ async function cmdSearch(args) {
     if (args.expCustom) customs.push('年限 ' + (await setCustom('.search-work-year-new', args.expCustom, '年')).join('~'));
     if (args.ageCustom) customs.push('年龄 ' + (await setCustom('.search-age-new', args.ageCustom, '岁')).join('~'));
 
+    const hideResult = await ensureHideCommunicated(cdp, !!args.hideCommunicated);
+
     const condParts = [
       `岗位=${args.job}`,
       `关键词=${kw}`,
       `活跃度=${activeText}${args.active ? '' : '（默认）'}`,
       `筛选=${wanted.length ? wanted.map((w) => w.t).join(',') : '无'}`,
     ];
+    if (args.hideCommunicated) condParts.push('过滤已聊=未聊过');
     if (customs.length) condParts.push(`区间=${customs.join('；')}`);
     console.error('条件：' + condParts.join('｜'));
 
@@ -1767,7 +1833,7 @@ async function cmdSearch(args) {
     result.items = enrichItems(result.items);
     const cityResult = filterItemsByCity(result.items, args.city);
     result.items = cityResult.items;
-    result.diagnostics = { ...(result.diagnostics || {}), cityFilter: cityResult.info };
+    result.diagnostics = { ...(result.diagnostics || {}), cityFilter: cityResult.info, hideCommunicated: hideResult };
     if (args.out) {
       fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
       fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
@@ -1784,6 +1850,7 @@ async function cmdSearch(args) {
           city: args.city || null,
           active: activeText,
           edu: args.edu || null,
+          hideCommunicated: !!args.hideCommunicated,
           exp: args.exp || null,
           age: args.age || null,
           school: args.school || null,
@@ -2541,8 +2608,8 @@ function buildCapabilities() {
       search: {
         write: false,
         browser: true,
-        filters: ['keyword', 'job', 'city', 'active', 'edu', 'exp', 'exp-custom', 'age', 'age-custom', 'school'],
-        note: '每次先清空该职位回放的旧筛选，再设本次条件；--city 按期望城市做本地筛选；不支持已看/已沟通参数',
+        filters: ['keyword', 'job', 'city', 'active', 'edu', 'hide-communicated', 'exp', 'exp-custom', 'age', 'age-custom', 'school'],
+        note: '每次先清空该职位回放的旧筛选，再设本次条件；--city 按期望城市做本地筛选；--hide-communicated 勾选页面「未聊过」过滤已聊；不支持已看参数',
       },
       next: { write: false, browser: true },
       'im status': { write: false, browser: true },
