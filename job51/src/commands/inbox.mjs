@@ -13,6 +13,7 @@ import { openRow, readPanel } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
 const MAX_CHARS = 1500;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function count(args, { port }) {
   const ctx = await openChat(port);
@@ -93,6 +94,40 @@ export const humanList = (items) => {
   ];
 };
 
+export function resolveOpenTarget(rows, { name = null, cid = null } = {}) {
+  const all = Array.isArray(rows) ? rows : [];
+  const chats = all.filter((r) => r.kind === 'chat');
+  if (cid) {
+    const found = all.find((r) => r.cid === cid);
+    if (!found) return { ok: false, error: 'row_not_found', target: { cid, name: '-', job: '-', badge: null } };
+    return { ok: true, target: found };
+  }
+  if (!name) return { ok: false, error: 'args_invalid' };
+  const exact = chats.filter((r) => r.name === name);
+  const loose = exact.length ? exact : chats.filter((r) => (r.name || '').includes(name));
+  if (!loose.length) {
+    const names = [...new Set(chats.map((r) => r.name))].slice(0, 12);
+    return { ok: false, error: 'name_not_found', message: `没找到「${name}」。当前会话里有：${names.join('、') || '(空)'}` };
+  }
+  if (loose.length > 1) {
+    return {
+      ok: false,
+      error: 'name_ambiguous',
+      message: `「${name}」匹配到 ${loose.length} 个会话，请用 --cid 指定：\n` + loose.map((r) => `  ${r.cid}  ${r.name}  ${r.job}`).join('\n'),
+    };
+  }
+  return { ok: true, target: loose[0] };
+}
+
+async function readMatchedPanel(ctx, target) {
+  const matches = (p) => !!p.header && (p.header.includes(target.name) || target.name === '-');
+  let panel = await readPanel(ctx);
+  if (matches(panel)) return { matched: true, panel };
+  await sleep(1200);
+  panel = await readPanel(ctx);
+  return { matched: matches(panel), panel };
+}
+
 export async function next(args, { port }) {
   const ctx = await openChat(port);
   try {
@@ -104,25 +139,28 @@ export async function next(args, { port }) {
     const hit = await openRow(ctx, target.cid);
     if (!hit.ok) return { ok: false, opened: 0, error: hit.reason, target };
 
-    const panel = await readPanel(ctx);
-    const matched = !!panel.header && panel.header.includes(target.name);
+    const { matched, panel } = await readMatchedPanel(ctx, target);
     const maxChars = Number(args.maxChars) > 0 ? Number(args.maxChars) : MAX_CHARS;
-    return {
-      ok: matched,
-      opened: 1,
+    const text = (panel.text || '').slice(0, maxChars);
+    const body = {
       target,
       header: panel.header,
       headerMatched: matched,
       tabs: panel.tabs,
-      text: (panel.text || '').slice(0, maxChars),
+      text,
       truncated: (panel.text || '').length > maxChars,
     };
+    if (!matched) return { ok: false, opened: 0, error: 'header_mismatch', ...body };
+    return { ok: true, opened: 1, ...body };
   } finally {
     try { ctx.ws.close(); } catch {}
   }
 }
 
 export const humanNext = (d) => {
+  if (!d.ok && d.error) {
+    return [`未打开：${d.error}${d.header ? `（当前标题：${d.header}）` : ''}${d.target ? ` 目标：${d.target.name || '-'}` : ''}`];
+  }
   if (!d.opened) return [d.note || (d.dryRun ? `将打开：${d.target.name}（${d.target.job}）` : '未打开')];
   return [
     `已打开：${d.target.name}（${d.target.job}）  角标 ${d.target.badge}`,
@@ -142,43 +180,32 @@ export async function open(args, { port }) {
   const ctx = await openChat(port);
   try {
     const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
-    const chats = rows.filter((r) => r.kind === 'chat');
-
-    let target = null;
-    if (args.cid) {
-      target = rows.find((r) => r.cid === args.cid) || { cid: args.cid, name: '-', job: '-', badge: null };
-    } else {
-      const exact = chats.filter((r) => r.name === args.name);
-      const loose = exact.length ? exact : chats.filter((r) => (r.name || '').includes(args.name));
-      if (!loose.length) {
-        const names = [...new Set(chats.map((r) => r.name))].slice(0, 12);
-        fail(`没找到「${args.name}」。当前会话里有：${names.join('、') || '(空)'}`, 1);
-      }
-      if (loose.length > 1) {
-        fail(`「${args.name}」匹配到 ${loose.length} 个会话，请用 --cid 指定：\n` +
-          loose.map((r) => `  ${r.cid}  ${r.name}  ${r.job}`).join('\n'), 2);
-      }
-      target = loose[0];
+    const resolved = resolveOpenTarget(rows, { name: args.name, cid: args.cid });
+    if (!resolved.ok) {
+      if (resolved.error === 'name_not_found') fail(resolved.message, 1);
+      if (resolved.error === 'name_ambiguous') fail(resolved.message, 2);
+      return { ok: false, opened: 0, error: resolved.error, target: resolved.target };
     }
+    const target = resolved.target;
 
     if (args.dryRun) return { ok: true, opened: 0, dryRun: true, target };
 
     const hit = await openRow(ctx, target.cid);
     if (!hit.ok) return { ok: false, opened: 0, error: hit.reason, target };
 
-    const panel = await readPanel(ctx);
-    const matched = !!panel.header && (panel.header.includes(target.name) || target.name === '-');
+    const { matched, panel } = await readMatchedPanel(ctx, target);
     const maxChars = Number(args.maxChars) > 0 ? Number(args.maxChars) : MAX_CHARS;
-    return {
-      ok: matched,
-      opened: 1,
+    const text = (panel.text || '').slice(0, maxChars);
+    const body = {
       target,
       header: panel.header,
       headerMatched: matched,
       tabs: panel.tabs,
-      text: (panel.text || '').slice(0, maxChars),
+      text,
       truncated: (panel.text || '').length > maxChars,
     };
+    if (!matched) return { ok: false, opened: 0, error: 'header_mismatch', ...body };
+    return { ok: true, opened: 1, ...body };
   } finally {
     try { ctx.ws.close(); } catch {}
   }

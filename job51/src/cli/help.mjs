@@ -6,10 +6,19 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
 用法
   job51 <命令> [参数] [--json]
 
-搜索（转发官方 51job-cli，补页参数）
-  search [关键词|--position 岗位] [官方筛选参数] [--page N]
-                         默认第 1 页直接走官方；--page N 尝试翻到第 N 页（每页约 50 人）
-                         --edu/--exp/--age/--active 接受计划写法并自动转平台枚举（如 30天内活跃→近1个月）；无精确档位时自动不传并提示本地硬筛
+搜索（通过官方登录态直接操作人才搜索页，统一卡片输出）
+  search "<关键词>" [--city 城市] [--residence 居住地] [--edu 学历] [--exp 经验] [--age 年龄]
+                    [--active 活跃度] [--school 学校性质] [--gender 性别] [--status 求职状态]
+                    [--industry 行业] [--func 职能] [--work-industry 行业] [--work-func 职能]
+                    [--page N] [--json]
+                         固定按关键词搜索；每次调用先重置页面筛选与职位范围；每页返回完整 50 条
+                         page 1 与后续页输出同一结构（含 platform / platformCandidateId / resumeId /
+                         education / work 等字段）
+                         --edu/--exp/--age/--active/--school/--gender/--status 自动识别计划写法
+                         --active 平台可选：近1周|近2周|近1个月|近2个月|近6个月|近1年|1年及以上（未传默认近1年）
+                         --exp/--age 无精确档位时自动跳过并在 stderr 提示本地硬筛
+                         --salary 页面为固定档位，不传给平台，提示本地硬筛
+                         暂不支持 --position（请用关键词搜索，或直接 51job search --position）
 
 人才沟通（逐人闭环；打开会话即已读，不可逆）
   inbox count            未读 / 已读未回 / 会话行数

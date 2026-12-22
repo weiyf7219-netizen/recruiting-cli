@@ -9,7 +9,7 @@
   },
   "scripts": {
     "smoke": "node scripts/smoke.mjs",
-    "test": "npm --prefix job51 run lint:policy && npm --prefix beisen run lint:policy && node scripts/smoke.mjs && node --test tests/channel_core.test.mjs tests/channel_cli.test.mjs tests/job51_inbox_list.test.mjs tests/job51_search.test.mjs tests/zhaopin_im_list.test.mjs tests/zhaopin_filters.test.mjs tests/zhaopin_search.test.mjs tests/zhaopin_search_vue.test.mjs tests/beisen_cli.test.mjs"
+    "test": "npm --prefix job51 run lint:policy && npm --prefix beisen run lint:policy && node scripts/smoke.mjs && node --test tests/channel_core.test.mjs tests/channel_cli.test.mjs tests/job51_inbox_list.test.mjs tests/job51_search.test.mjs tests/job51_search_contract.test.mjs tests/zhaopin_im_list.test.mjs tests/zhaopin_filters.test.mjs tests/zhaopin_search.test.mjs tests/zhaopin_search_vue.test.mjs tests/beisen_cli.test.mjs"
   },
   "license": "UNLICENSED"
 }

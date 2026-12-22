@@ -26,3 +26,22 @@ test('job51 inbox list: --unread only keeps unread chat rows', () => {
   assert.equal(unread[0].cid, 'c1');
 });
 
+
+test('job51 inbox open: resolveOpenTarget validates cid/name before dry-run', async () => {
+  const { resolveOpenTarget } = await import('../job51/src/commands/inbox.mjs');
+  const rows = [
+    { cid: 'c1', kind: 'chat', name: '张三', job: '岗位A', badge: 2, time: '10:00', snippet: '你好' },
+    { cid: 'c2', kind: 'chat', name: '李四', job: '岗位B', badge: 0, time: '09:00', snippet: '已读' },
+  ];
+  assert.equal(resolveOpenTarget(rows, { cid: 'c1' }).ok, true);
+  const missing = resolveOpenTarget(rows, { cid: 'not-exist' });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error, 'row_not_found');
+  const byName = resolveOpenTarget(rows, { name: '李四' });
+  assert.equal(byName.ok, true);
+  assert.equal(byName.target.cid, 'c2');
+  const noName = resolveOpenTarget(rows, { name: '不存在' });
+  assert.equal(noName.ok, false);
+  assert.equal(noName.error, 'name_not_found');
+  assert.match(noName.message, /没找到/);
+});
