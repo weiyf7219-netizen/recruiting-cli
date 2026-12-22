@@ -18,6 +18,29 @@ import { spawn, spawnSync } from 'node:child_process';
 import { enrichItems } from './card-parse.mjs';
 import { resolveZhaopinSearchFilters } from './search-filters.mjs';
 import {
+  buildDefaultCondition,
+  buildEducationState,
+  buildSchoolNaturesState,
+  buildExperienceState,
+  buildAgeState,
+  normalizeZhaopinSalaryState,
+  normalizeZhaopinGenderState,
+  normalizeZhaopinStatusState,
+  normalizeZhaopinSortState,
+  normalizeSelectorState,
+  normalizeOtherChattedState,
+  normalizeActiveState,
+  resolveRegionTree,
+  resolveJobTypeTree,
+  resolveIndustryTree,
+  resolveLanguageSkills,
+  describeVueEchoMismatches,
+  zhaopinPageApplySearch,
+  zhaopinPageGotoPage,
+  zhaopinPageReadSearchInfo,
+  zhaopinPageExtractCascaderOptions,
+} from './search-vue.mjs';
+import {
   createImListAccumulator,
   selectImListRows,
   summarizeImItems,
@@ -93,12 +116,39 @@ function parseArgs(argv) {
     else if (a === '--expr') args.expr = argv[++i];
     else if (a === '--keyword') args.keyword = argv[++i];
     else if (a === '--city') args.city = argv[++i];
+    else if (a === '--residence') args.residence = argv[++i];
+    else if (a === '--hukou') args.hukou = argv[++i];
     else if (a === '--job') args.job = argv[++i];
+    else if (a === '--job-type') args.jobType = argv[++i];
+    else if (a === '--current-job-type') args.currentJobType = argv[++i];
+    else if (a === '--industry') args.industry = argv[++i];
+    else if (a === '--current-industry') args.currentIndustry = argv[++i];
     else if (a === '--active') args.active = argv[++i];
     else if (a === '--edu') args.edu = argv[++i];
+    else if (a === '--edu-custom') args.eduCustom = argv[++i];
     else if (a === '--exp') args.exp = argv[++i];
     else if (a === '--age') args.age = argv[++i];
+    else if (a === '--gender') args.gender = argv[++i];
+    else if (a === '--status') args.status = argv[++i];
+    else if (a === '--salary') args.salary = argv[++i];
+    else if (a === '--sort') args.sortArg = argv[++i];
+    else if (a === '--language') args.language = argv[++i];
+    else if (a === '--resume-level') args.resumeLevel = argv[++i];
+    else if (a === '--avatar') args.avatar = argv[++i];
+    else if (a === '--resume-language') args.resumeLanguage = argv[++i];
+    else if (a === '--job-hopping') args.jobHopping = argv[++i];
+    else if (a === '--other-chatted') args.otherChatted = argv[++i];
+    else if (a === '--job-kw') args.jobKw = argv[++i];
+    else if (a === '--org-kw') args.orgKw = argv[++i];
+    else if (a === '--school-kw') args.schoolKw = argv[++i];
+    else if (a === '--major-kw') args.majorKw = argv[++i];
+    else if (a === '--page') args.page = Number(argv[++i]);
+    else if (a === '--page-size') args.pageSize = Number(argv[++i]);
+    else if (a === '--pages') args.pages = Number(argv[++i]);
     else if (a === '--hide-communicated') args.hideCommunicated = true;
+    else if (a === '--hide-viewed') args.hideViewed = true;
+    else if (a === '--recent-work-related') args.recentWorkRelated = true;
+    else if (a === '--no-phone') args.noPhone = true;
     else if (a === '--exp-custom') args.expCustom = argv[++i];
     else if (a === '--age-custom') args.ageCustom = argv[++i];
     else if (a === '--school') args.school = argv[++i];
@@ -332,6 +382,7 @@ class Cdp {
     this.ws = ws;
     this.nextId = 1;
     this.pending = new Map();
+    this.listeners = new Map();
     ws.addEventListener('message', (ev) => {
       let msg;
       try {
@@ -344,8 +395,17 @@ class Cdp {
         this.pending.delete(msg.id);
         if (msg.error) reject(new Error(`${msg.error.message || 'CDP error'} (${msg.error.code})`));
         else resolve(msg.result);
+      } else if (msg.method && this.listeners.has(msg.method)) {
+        for (const fn of this.listeners.get(msg.method)) {
+          try { fn(msg.params); } catch {}
+        }
       }
     });
+  }
+
+  on(method, handler) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(handler);
   }
 
   static async open(wsUrl) {
@@ -1069,12 +1129,29 @@ function printHelp() {
   node zhaopin.mjs open <page|url>       打开 recommend / search / im / jobs / home 或任意 URL
   node zhaopin.mjs scan [--json|--envelope] [--out f] [--limit n]
                                          扫描当前页候选人卡片（含 iframe，附加结构化履历）
-  node zhaopin.mjs search --keyword <词> --job <岗位> [--city 深圳] [--active 近3天] [--edu 本科及以上] [--hide-communicated] [--exp 3-5年] [--age 25-30] [--school 统招] [--out f] [--json|--envelope]
-                                         先选岗位+关键词搜索，再设活跃度与其他筛选后扫描；每次先清空该职位回放的旧筛选（--job 必填）；--hide-communicated 勾选页面「未聊过」过滤已聊
-                                         --edu/--exp/--age/--active 直接传计划原值，CLI 自动转平台预设或自定义区间（如 3年及以上→3-不限、40岁及以下→不限,40、30天内活跃→近1个月）
-  node zhaopin.mjs search ... --exp-custom "3-8"   工作年限显式自定义区间（兼容高级用法；一般直接传 --exp "3年及以上"）
-  node zhaopin.mjs search ... --age-custom "25,35"  年龄显式自定义区间（逗号或短横均可；一般直接传 --age "40岁及以下"）
-  node zhaopin.mjs next [--city 深圳] [--hide-communicated] [--out f] [--json|--envelope]  翻到下一页并重新扫描（当前 DOM，不跨页）；带 --hide-communicated 会校验「未聊过」仍勾选
+  node zhaopin.mjs search --keyword <词> [--job <岗位>] [筛选...] [--out f] [--json|--envelope]
+                                         通过搜索页 Vuex 状态设置岗位/关键词/筛选后搜索（省略 --job = 不限职位）
+                                         计划原值筛选：
+                                           --edu 本科及以上 | --edu-custom "大专-本科"
+                                           --exp 3-5年 / 无经验 / 在校/应届生 / 26年毕业 / 27年毕业 / 3年及以上 / 3-8年 / --exp-custom "3-8"
+                                           --age 25-30 / 40岁及以下 / 40岁以上 / --age-custom "25,35"
+                                           --active 近3天 / 30天内活跃 / 不限
+                                         平台筛选：
+                                           --city 深圳[,广州]（期望工作地，最多10；省/市/区级联）
+                                           --residence 深圳（现居住地）  --hukou 深圳（户口所在地）
+                                           --gender 男|女  --status 在职-正在找工作,在职-看看机会
+                                           --salary 18K-30K / 1.8万-3万（平台离散档位，不匹配会报错列出档位）
+                                           --school 统招[,985]  --job-type 硬件工程师（期望职位，最多3）  --current-job-type 硬件工程师（从事职位）
+                                           --industry 电子/通信/半导体（期望行业）  --current-industry 电子/通信/半导体（从事行业）
+                                           --language "英语:CET6,德语"（语言能力；证书可省略）
+                                           --resume-level 校园人才  --avatar 有照片|无照片  --resume-language 中文简历|英文简历  --job-hopping 5年内工作经历<3
+                                           --hide-communicated（未聊过）  --hide-viewed（未看过）  --recent-work-related（近一段工作相关）  --no-phone（未获取号码）
+                                           --other-chatted 30天全部同事未沟通|90天全部同事未沟通|...（当前职位类需要 --job）
+                                           --job-kw 硬件 --org-kw 鼎阳 --school-kw 电子 --major-kw 电子信息（高级搜索）
+                                           --sort 综合排序|活跃优先|匹配优先|距离优先
+                                           --page N  --page-size 20|50  --pages N（跨页采集，按 candidateId 去重）
+  node zhaopin.mjs next [--page N] [--page-size 20|50] [--pages N] [--city 深圳] [--hide-communicated] [--out f] [--json|--envelope]
+                                         翻到下一页（或指定页）并重新扫描；平台筛选沿用；带 --hide-communicated 会校验「未聊过」仍勾选
   node zhaopin.mjs im status [--json|--envelope]     聊天页：当前 DOM 会话行 + 未读角标 + 当前会话
   node zhaopin.mjs im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]
                                          聊天列表只读滚动采集（默认 limit=50）；--unread 启用平台「未读」筛选；
@@ -1484,112 +1561,224 @@ async function ensureHideCommunicated(cdp, enabled) {
   return { found: true, requested: enabled, checked: now, clicked: true };
 }
 
-async function cmdNext(args) {
-  const { cdp } = await connectCurrent(args);
-  try {
-    let hideState = null;
-    if (args.hideCommunicated) {
-      const cur = await readHideCommunicatedState(cdp);
-      if (!cur.found) throw new Error('未找到「未聊过」筛选（过滤已聊）');
-      if (!cur.checked) throw new Error('「未聊过」筛选未保持勾选；请重新运行 zhaopin search ... --hide-communicated');
-      hideState = { found: true, requested: true, checked: true, clicked: false };
-    }
-    const readFirst = () =>
-      evaluate(
-        cdp,
-        `(document.querySelector('div.resume-item, [class*="resume-item"], div[role="listitem"]')?.innerText || '').slice(0, 160)`,
-        10000,
-      );
-    const before = await readFirst();
-    const clicked = await evaluate(
-      cdp,
-      `(() => {
-        const norm = (s) => (s || '').replace(/\\s+/g, '');
-        const isDisabled = (e) => !e || e.disabled || e.getAttribute('aria-disabled') === 'true' || /disabled/i.test(String(e.className || ''));
-        let el = null;
-        const pag = document.querySelector('.search-result__pagination, .km-pagination, [class*="pagination"]');
-        if (pag) {
-          const cur = Number((pag.querySelector('[class*="pager--current"]')?.innerText || '').trim()) || 1;
-          const arrows = Array.from(pag.querySelectorAll('[class*="pager--arrow"], .btn-next, [class*="next"]'));
-          const nextArrow = arrows[arrows.length - 1];
-          if (nextArrow && !isDisabled(nextArrow)) el = nextArrow;
-          if (!el) {
-            const nums = Array.from(pag.querySelectorAll('[class*="pager"]')).filter((e) => /^\d+$/.test((e.innerText || '').trim()));
-            el = nums.find((e) => Number((e.innerText || '').trim()) === cur + 1) || null;
-          }
-        }
-        if (!el) {
-          const all = Array.from(document.querySelectorAll('button, a, li, span, div'));
-          el = all.find((e) => {
-            const t = norm(e.innerText);
-            return t === '下一页' || t === '下页' || e.getAttribute('aria-label') === '下一页' || e.getAttribute('title') === '下一页';
-          });
-        }
-        if (!el) return { ok: false, reason: '未找到下一页按钮' };
-        if (isDisabled(el) || isDisabled(el.parentElement)) return { ok: false, reason: '已是最后一页' };
-        el.scrollIntoView({ block: 'center' });
-        el.click();
-        return { ok: true, label: (el.innerText || '').trim().slice(0, 20) };
-      })()`,
-      15000,
-    );
-    if (!clicked.ok) throw new Error(clicked.reason);
-
-    let changed = false;
-    for (let i = 0; i < 20; i += 1) {
-      await sleep(700);
-      const now = await readFirst();
-      if (now && now !== before) {
-        changed = true;
-        break;
-      }
-    }
-    if (!changed) console.error('提示：翻页后首张卡片未变化，可能仍在加载或已到末页。');
-    await sleep(1200);
-    if (args.hideCommunicated) {
-      const cur = await readHideCommunicatedState(cdp);
-      if (!cur.found) throw new Error('翻页后未找到「未聊过」筛选（过滤已聊）');
-      if (!cur.checked) throw new Error('翻页后「未聊过」筛选未保持勾选；请重新运行 zhaopin search ... --hide-communicated');
-      hideState = { found: true, requested: true, checked: true, clicked: false };
-    }
-
-    const result = await evaluate(
-      cdp,
-      `(${pageScan.toString()})(${JSON.stringify({ limit: args.limit || 200 })})`,
-      45000,
-    );
-    result.items = enrichItems(result.items);
-    const cityResult = filterItemsByCity(result.items, args.city);
-    result.items = cityResult.items;
-    result.diagnostics = { ...(result.diagnostics || {}), cityFilter: cityResult.info };
-    if (hideState) result.diagnostics = { ...result.diagnostics, hideCommunicated: hideState };
-    if (args.out) {
-      fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
-      fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
-      console.error(`已写入 ${args.out}`);
-    }
-    if (args.json || args.envelope) {
-      emitJson(args, 'next', result, {
-        total: result.items.length,
-        hasMore: null,
-        stopReason: 'current-page',
-        pageLabel: clicked.label || 'next',
-        diagnostics: result.diagnostics,
-      });
-    } else {
-      console.log(`已翻页（${clicked.label || 'next'}），当前卡片 ${result.items.length} 张`);
-      for (const it of result.items) console.log(`#${it.index} ${it.name} ${it.age ?? ''} ${it.edu} ${it.title || ''}`);
-    }
-  } finally {
-    cdp.close();
+async function ensureSearchPageReady(cdp) {
+  const here = await evaluate(cdp, 'location.href', { timeout: 10000 });
+  if (!/\/app\/search|\/talent\/search/.test(here)) {
+    await navigate(cdp, PAGES.search);
+    await sleep(1800);
   }
+  const ok = await waitFor(
+    cdp,
+    '!!(window.$store && window.$store.state && window.$store.state.search)',
+    20000,
+    500,
+  );
+  if (!ok) throw new Error('智联搜索页未就绪（找不到 window.$store.state.search）；请先执行 zhaopin open search 或检查登录');
 }
 
-async function cmdSearch(args) {
-  const kw = args.keyword || args._[1];
-  if (!kw) throw new Error('用法: zhaopin search --keyword "<关键词>" --job "<岗位名>" --city "<城市>" [--active 近3天] [--edu 本科及以上] [--hide-communicated] [--exp 3-5年] [--exp-custom "3-5"] [--age 25-30] [--age-custom "25,35"] [--out file] [--json]');
-  if (!args.job) throw new Error('必须提供 --job（智联搜索不允许“不限职位”）');
-  const jobKey = String(args.job || '').replace(/\s+/g, '');
+async function waitVisibleDialog(cdp, timeout = 6000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const info = await evaluate(cdp, `(() => {
+      const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+      const dlg = Array.from(document.querySelectorAll('.s-dialog')).find(vis);
+      if (!dlg) return null;
+      return { title: (dlg.innerText || '').split('\\n').map((x) => x.trim()).filter(Boolean).slice(0, 3) };
+    })()`, { timeout: 5000 });
+    if (info) return info;
+    await sleep(250);
+  }
+  return null;
+}
+
+async function closeVisibleDialog(cdp) {
+  await evaluate(cdp, `(() => {
+    const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+    const dlg = Array.from(document.querySelectorAll('.s-dialog')).find(vis);
+    if (!dlg) return true;
+    const btn = Array.from(dlg.querySelectorAll('button')).find((b) => norm(b.innerText) === '取消' || norm(b.innerText) === '关闭');
+    if (btn) { btn.click(); return true; }
+    const icon = dlg.querySelector('.s-dialog__icon');
+    if (icon) { icon.click(); return true; }
+    return false;
+  })()`, { timeout: 5000 });
+  for (let i = 0; i < 12; i += 1) {
+    await sleep(250);
+    const still = await evaluate(cdp, `Array.from(document.querySelectorAll('.s-dialog')).some((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)`, { timeout: 5000 });
+    if (!still) return;
+  }
+  try {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  } catch {}
+  await sleep(300);
+}
+
+async function openAndReadCascaderTree(cdp, { triggerExpr, expectedTitle, label }) {
+  const existing = await waitVisibleDialog(cdp, 300);
+  if (existing) {
+    throw new Error(`页面已有弹窗（${existing.title.join(' ')}），无法自动打开「${label}」选择器；请先人工关闭弹窗。`);
+  }
+  const found = await evaluate(cdp, `(() => {
+    const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+    const el = (${triggerExpr});
+    if (!el || !vis(el)) return false;
+    el.scrollIntoView({ block: 'center' });
+    return true;
+  })()`, { timeout: 10000 });
+  if (!found) throw new Error(`未找到「${label}」筛选入口`);
+  await sleep(350);
+  const pos = await evaluate(cdp, `(() => {
+    const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+    const el = (${triggerExpr});
+    if (!el || !vis(el)) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  })()`, { timeout: 10000 });
+  if (!pos) throw new Error(`无法定位「${label}」筛选入口`);
+  await clickXY(cdp, pos.x, pos.y);
+  const dlg = await waitVisibleDialog(cdp, 7000);
+  if (!dlg) throw new Error(`打开「${label}」选择弹窗失败（未出现 .s-dialog）`);
+  await sleep(900);
+  let tree = null;
+  for (let i = 0; i < 12; i += 1) {
+    tree = await evaluate(cdp, `(${zhaopinPageExtractCascaderOptions.toString()})()`, { timeout: 30000 });
+    if (tree && tree.ok && Array.isArray(tree.options) && tree.options.length > 1) break;
+    await sleep(350);
+  }
+  if (!tree || !tree.ok) {
+    await closeVisibleDialog(cdp);
+    throw new Error(`读取「${label}」选项失败：${tree?.reason || '未知错误'}`);
+  }
+  if (expectedTitle && tree.title && tree.title.length && !tree.title.join(' ').includes(expectedTitle)) {
+    await closeVisibleDialog(cdp);
+    throw new Error(`打开的弹窗不是「${label}」选择器（实际标题：${tree.title.join(' ')}）`);
+  }
+  await closeVisibleDialog(cdp);
+  return tree;
+}
+
+const CITY_TRIGGER_EXPR = `Array.from(document.querySelectorAll('.keyword-panel-city')).find((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)`;
+
+function selectorTriggerExpr(rootSelector, title) {
+  return `(() => {
+    const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const roots = Array.from(document.querySelectorAll(${JSON.stringify(rootSelector)}))
+      .filter((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0);
+    const root = roots.find((e) => norm(e.innerText).includes(${JSON.stringify(title)}));
+    if (!root) return null;
+    return root.querySelector('.talent-search-other-label') || root;
+  })()`;
+}
+
+async function fetchOnlineJobsFromPage(cdp) {
+  return evaluate(cdp, `(async () => {
+    const el = document.querySelector('.app-job-selector');
+    let cur = el && el.__vue__;
+    let kp = null;
+    let js = null;
+    let depth = 0;
+    while (cur && depth < 14) {
+      const n = cur.$options && (cur.$options.name || cur.$options._componentTag);
+      if (n === 'KeywordPanelJobSelector') kp = cur;
+      if (n === 'JobSelector') js = cur;
+      cur = cur.$parent;
+      depth += 1;
+    }
+    if (kp && typeof kp.fetchOnlineJobs === 'function') {
+      try {
+        const jobs = await kp.fetchOnlineJobs();
+        if (Array.isArray(jobs) && jobs.length) return jobs;
+      } catch (e) {}
+    }
+    if (js && Array.isArray(js.jobs) && js.jobs.length) return js.jobs;
+    return [];
+  })()`, { timeout: 30000 });
+}
+
+function resolveJobArg(jobs, raw) {
+  const input = String(raw ?? '').trim();
+  if (!input || /^(不限|不限职位|全部职位)$/.test(input)) {
+    return { job: null, activeJob: {}, label: null };
+  }
+  const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+  const key = norm(input);
+  const exact = (jobs || []).filter((j) => j && (norm(j.jobNumber) === key || norm(j.jobTitle || j.jobName) === key));
+  let matches = exact.length
+    ? exact
+    : (jobs || []).filter((j) => j && norm(j.jobTitle || j.jobName).startsWith(key));
+  const map = new Map();
+  for (const j of matches) {
+    const num = j.jobNumber || (Array.isArray(j.jobNumbers) ? j.jobNumbers[0] : '');
+    if (num && !map.has(num)) map.set(num, j);
+  }
+  const cands = [...map.values()];
+  if (!cands.length) {
+    const avail = (jobs || []).slice(0, 40).map((j) => {
+      const t = j.jobTitle || j.jobName || '';
+      return t ? `${t}${j.citiesStr ? `（${j.citiesStr}）` : ''}` : '';
+    }).filter(Boolean);
+    throw new Error(`职位列表中没有「${raw}」。可选：${avail.join(' / ')}${(jobs || []).length > 40 ? ` ...等共 ${jobs.length} 个` : ''}`);
+  }
+  if (cands.length > 1) {
+    const lines = cands.map((j) => `${j.jobTitle || j.jobName || ''}${j.citiesStr ? `（${j.citiesStr}）` : ''}`);
+    throw new Error(`职位「${raw}」匹配多个：${lines.join(' / ')}；请使用完整职位名。`);
+  }
+  const job = cands[0];
+  const jobNumber = job.jobNumber || (Array.isArray(job.jobNumbers) ? job.jobNumbers[0] : '');
+  if (!jobNumber) throw new Error(`职位「${raw}」缺少 jobNumber，无法精确选岗`);
+  const title = job.jobTitle || job.jobName || input;
+  return {
+    job: { label: title, value: jobNumber },
+    activeJob: job,
+    label: `${title}${job.citiesStr ? `（${job.citiesStr}）` : ''}`,
+  };
+}
+
+async function readLanguageCertificationsFromPage(cdp) {
+  const read = () => evaluate(cdp, `(() => {
+    const seen = new Set();
+    for (const e of document.querySelectorAll('*')) {
+      const v = e.__vue__;
+      if (!v || seen.has(v)) continue;
+      seen.add(v);
+      const n = v.$options && (v.$options.name || v.$options._componentTag);
+      if (n === 'Language' && Array.isArray(v.languageCertifications) && v.languageCertifications.length) {
+        return JSON.parse(JSON.stringify(v.languageCertifications));
+      }
+    }
+    return null;
+  })()`, { timeout: 15000 });
+  let data = await read();
+  if (!data) {
+    await evaluate(cdp, `(() => { try { window.$store.commit('search/setGroupBVisible', true); } catch (e) {} return true; })()`, { timeout: 5000 });
+    await sleep(800);
+    data = await read();
+  }
+  if (!data) throw new Error('未读取到智联语言能力选项');
+  return data;
+}
+
+function rawIsUnlimited(raw) {
+  const t = String(raw ?? '').trim();
+  return !t || t === '不限' || t === '全国' || t === '全部';
+}
+
+async function buildNewSearchCondition(cdp, args) {
+  const kw = args.keyword || args._[1] || '';
+  if (args.edu && args.eduCustom) throw new Error('智联搜索 --edu 与 --edu-custom 只能传一个');
+  if (args.page !== undefined && (!Number.isInteger(args.page) || args.page < 1)) {
+    throw new Error('智联搜索 --page 必须是 >= 1 的整数');
+  }
+  if (args.pageSize !== undefined && ![20, 50].includes(args.pageSize)) {
+    throw new Error('智联搜索 --page-size 只支持 20 或 50');
+  }
+  if (args.pages !== undefined && (!Number.isInteger(args.pages) || args.pages < 1 || args.pages > 50)) {
+    throw new Error('智联搜索 --pages 必须是 1-50 的整数');
+  }
+
   const filters = resolveZhaopinSearchFilters({
     edu: args.edu,
     exp: args.exp,
@@ -1598,303 +1787,596 @@ async function cmdSearch(args) {
     ageCustom: args.ageCustom,
     active: args.active,
   });
-  const activeText = filters.active;
+
+  const explicitFilters = [
+    args.city, args.residence, args.hukou, args.edu, args.eduCustom, args.exp, args.expCustom,
+    args.age, args.ageCustom, args.active, args.gender, args.status, args.salary, args.school,
+    args.jobType, args.currentJobType, args.industry, args.currentIndustry, args.language,
+    args.resumeLevel, args.avatar, args.resumeLanguage, args.jobHopping, args.otherChatted,
+    args.jobKw, args.orgKw, args.schoolKw, args.majorKw, args.hideCommunicated, args.hideViewed,
+    args.recentWorkRelated, args.noPhone, args.sortArg,
+  ].some((v) => v !== undefined && String(v).trim() !== '');
+  const hasJobArg = !rawIsUnlimited(args.job);
+  if (!String(kw).trim() && !hasJobArg && !explicitFilters) {
+    throw new Error('智联搜索请至少提供 --keyword、--job 或一个筛选条件');
+  }
+
+  const jobRes = hasJobArg
+    ? resolveJobArg(await fetchOnlineJobsFromPage(cdp), args.job)
+    : { job: null, activeJob: {}, label: null };
+  const hasJob = !!jobRes.job;
+
+  let cityTreeCache = null;
+  const getCityTree = async () => {
+    if (!cityTreeCache) {
+      const tree = await openAndReadCascaderTree(cdp, {
+        triggerExpr: CITY_TRIGGER_EXPR,
+        expectedTitle: '请选择人才期望城市',
+        label: '期望工作地',
+      });
+      cityTreeCache = tree.options;
+    }
+    return cityTreeCache;
+  };
+  let expectedCityIds = [];
+  if (args.city !== undefined && !rawIsUnlimited(args.city)) {
+    expectedCityIds = resolveRegionTree(await getCityTree(), args.city, { maxCount: 10, includeRegionType: true });
+  }
+  let currentCityIds = [];
+  if (args.residence !== undefined && !rawIsUnlimited(args.residence)) {
+    currentCityIds = resolveRegionTree(await getCityTree(), args.residence, { maxCount: 10, includeRegionType: false });
+  }
+  let huKouCityIds = [];
+  if (args.hukou !== undefined && !rawIsUnlimited(args.hukou)) {
+    huKouCityIds = resolveRegionTree(await getCityTree(), args.hukou, { maxCount: 10, includeRegionType: false });
+  }
+
+  let jobTypeTreeCache = null;
+  const getJobTypeTree = async () => {
+    if (!jobTypeTreeCache) {
+      const tree = await openAndReadCascaderTree(cdp, {
+        triggerExpr: selectorTriggerExpr('.job-type', '期望职位'),
+        expectedTitle: '请选择职位类别',
+        label: '期望职位',
+      });
+      jobTypeTreeCache = tree.options;
+    }
+    return jobTypeTreeCache;
+  };
+  let expectedJobTypes = [];
+  if (args.jobType !== undefined && !rawIsUnlimited(args.jobType)) {
+    expectedJobTypes = resolveJobTypeTree(await getJobTypeTree(), args.jobType);
+  }
+  let currentJobTypes = [];
+  if (args.currentJobType !== undefined && !rawIsUnlimited(args.currentJobType)) {
+    currentJobTypes = resolveJobTypeTree(await getJobTypeTree(), args.currentJobType);
+  }
+
+  let industryTreeCache = null;
+  const getIndustryTree = async () => {
+    if (!industryTreeCache) {
+      const tree = await openAndReadCascaderTree(cdp, {
+        triggerExpr: selectorTriggerExpr('.industry', '期望行业'),
+        expectedTitle: '请选择行业类别',
+        label: '期望行业',
+      });
+      industryTreeCache = tree.options;
+    }
+    return industryTreeCache;
+  };
+  let expectedIndustries = [];
+  if (args.industry !== undefined && !rawIsUnlimited(args.industry)) {
+    expectedIndustries = resolveIndustryTree(await getIndustryTree(), args.industry);
+  }
+  let currentIndustries = [];
+  if (args.currentIndustry !== undefined && !rawIsUnlimited(args.currentIndustry)) {
+    currentIndustries = resolveIndustryTree(await getIndustryTree(), args.currentIndustry);
+  }
+
+  let languageSkills = [];
+  if (args.language !== undefined && !rawIsUnlimited(args.language)) {
+    const certs = await readLanguageCertificationsFromPage(cdp);
+    languageSkills = resolveLanguageSkills(args.language, certs);
+  }
+
+  const eduState = buildEducationState(filters.edu, args.eduCustom);
+  const schoolNatures = buildSchoolNaturesState(args.school);
+  const workYears = buildExperienceState(filters.exp);
+  const age = buildAgeState(filters.age);
+  const expectedSalary = normalizeZhaopinSalaryState(args.salary);
+  const activeTime = normalizeActiveState(filters.active);
+  const gender = normalizeZhaopinGenderState(args.gender);
+  const careerStates = normalizeZhaopinStatusState(args.status);
+  const sort = normalizeZhaopinSortState(args.sortArg);
+  const resumeLevels = normalizeSelectorState('resumeLevels', args.resumeLevel);
+  const includingAvatar = normalizeSelectorState('includingAvatar', args.avatar);
+  const resumeLanguage = normalizeSelectorState('resumeLanguage', args.resumeLanguage);
+  const jobHopping = normalizeSelectorState('jobHopping', args.jobHopping);
+  const otherChatted = normalizeOtherChattedState(args.otherChatted, { hasJob });
+  const jobKW = String(args.jobKw ?? '').trim();
+  const orgKW = String(args.orgKw ?? '').trim();
+  const schoolKW = String(args.schoolKw ?? '').trim();
+  const majorKW = String(args.majorKw ?? '').trim();
+
+  const condition = buildDefaultCondition({
+    expectedCityIds,
+    job: jobRes.job,
+    keyword: '',
+    keywordTagList: String(kw).trim() ? [{ keyword: String(kw) }] : [],
+    jobKW,
+    orgKW,
+    schoolKW,
+    majorKW,
+    educations: eduState,
+    schoolNatures,
+    workYears,
+    age,
+    expectedSalary,
+    activeTime,
+    careerStates,
+    expectedJobTypes,
+    expectedIndustries,
+    currentJobTypes,
+    currentIndustries,
+    currentCityIds,
+    gender,
+    resumeLanguage,
+    includingAvatar,
+    resumeLevels,
+    languageSkills,
+    huKouCityIds,
+    filteringChatted: !!args.hideCommunicated,
+    filteringRead: !!args.hideViewed,
+    filteringDownloaded: !!args.noPhone,
+    sort,
+    pageNo: args.page || 1,
+    pageSize: args.pageSize || 20,
+    filteringOtherChattedType: otherChatted.value,
+    matchLatestWorkExperience: !!args.recentWorkRelated,
+    jobHopping,
+  });
+
   const expPreset = filters.exp.mode === 'preset' ? filters.exp.value : '';
   const expCustom = filters.exp.mode === 'custom' ? filters.exp.value : '';
   const agePreset = filters.age.mode === 'preset' ? filters.age.value : '';
   const ageCustom = filters.age.mode === 'custom' ? filters.age.value : '';
+  const effective = {
+    keyword: String(kw),
+    job: jobRes.label,
+    city: expectedCityIds.length ? expectedCityIds.map((x) => x.label).join(',') : (rawIsUnlimited(args.city) ? null : null),
+    cityValues: expectedCityIds.map((x) => x.value),
+    active: filters.active,
+    edu: filters.edu || null,
+    eduCustom: args.eduCustom || null,
+    hideCommunicated: !!args.hideCommunicated,
+    hideViewed: !!args.hideViewed,
+    recentWorkRelated: !!args.recentWorkRelated,
+    noPhone: !!args.noPhone,
+    exp: expPreset || null,
+    age: agePreset || null,
+    school: args.school || null,
+    expCustom: expCustom || null,
+    ageCustom: ageCustom || null,
+    gender: condition.gender?.label || null,
+    status: condition.careerStates.map((x) => x.label),
+    salary: args.salary || null,
+    residence: condition.currentCityIds.map((x) => x.label).join(',') || null,
+    hukou: condition.huKouCityIds.map((x) => x.label).join(',') || null,
+    jobType: condition.expectedJobTypes.map((x) => x.label),
+    currentJobType: condition.currentJobTypes.map((x) => x.label),
+    industry: condition.expectedIndustries.map((x) => x.label),
+    currentIndustry: condition.currentIndustries.map((x) => x.label),
+    language: condition.languageSkills.map((x) => x.label),
+    resumeLevel: condition.resumeLevels?.label || null,
+    avatar: condition.includingAvatar ? condition.includingAvatar.label : null,
+    resumeLanguage: condition.resumeLanguage?.label || null,
+    jobHopping: condition.jobHopping?.label || null,
+    otherChatted: otherChatted.label === '不限' ? null : otherChatted.label,
+    advanced: {
+      jobKW: jobKW || null,
+      orgKW: orgKW || null,
+      schoolKW: schoolKW || null,
+      majorKW: majorKW || null,
+    },
+    sort: condition.sort.label,
+    pageNo: condition.pageNo,
+    pageSize: condition.pageSize,
+    pages: args.pages || 1,
+  };
+  return { condition, activeJob: jobRes.activeJob, effective };
+}
+
+async function scanCurrentPage(cdp, args) {
+  const result = await evaluate(
+    cdp,
+    `(${pageScan.toString()})(${JSON.stringify({ limit: args.limit || 200 })})`,
+    { timeout: 45000 },
+  );
+  result.items = enrichItems(result.items);
+  return result;
+}
+
+function buildPageInfo(res, pageNo, pageSize) {
+  const platformTotal = Number(res.total) || 0;
+  const foundTotal = Number(res.foundTotal) || 0;
+  const totalPages = platformTotal > 0 ? Math.ceil(platformTotal / pageSize) : 0;
+  const hasMore = totalPages > 0 ? pageNo < totalPages : (Number(res.listCount) || 0) >= pageSize;
+  return { platformTotal, foundTotal, totalPages, hasMore };
+}
+
+async function collectExtraPages(cdp, args, firstRes, firstScan, startPage, pageSize, targetPages) {
+  const items = [];
+  const seen = new Set();
+  let pagesFetched = 0;
+  let curRes = firstRes;
+  let curPage = startPage;
+  let stopReason = 'current-page';
+  const append = (scan, page) => {
+    pagesFetched += 1;
+    for (const it of scan.items || []) {
+      const key = it.candidateId || it.candidateKey || `${it.name}|${it.job}|${it.company}`;
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      const copy = { ...it, sourcePage: page };
+      copy.index = items.length;
+      items.push(copy);
+    }
+  };
+  append(firstScan, startPage);
+  let info = buildPageInfo(curRes, startPage, pageSize);
+  while (pagesFetched < targetPages && info.hasMore) {
+    const nextPage = curPage + 1;
+    const r = await evaluate(
+      cdp,
+      `(${zhaopinPageGotoPage.toString()})(${JSON.stringify({ pageNo: nextPage, pageSize, timeoutMs: 60000 })})`,
+      { timeout: 70000 },
+    );
+    if (!r || !r.ok) throw new Error(r?.reason || `翻到第 ${nextPage} 页失败`);
+    const scan = await scanCurrentPage(cdp, args);
+    if (!scan.items || !scan.items.length) {
+      stopReason = 'end';
+      curRes = r;
+      curPage = nextPage;
+      break;
+    }
+    append(scan, nextPage);
+    curRes = r;
+    curPage = nextPage;
+    info = buildPageInfo(curRes, curPage, pageSize);
+  }
+  if (!stopReason || stopReason === 'current-page') {
+    stopReason = pagesFetched >= targetPages && info.hasMore ? 'limit' : 'end';
+  }
+  const merged = { ...firstScan, items };
+  merged.diagnostics = { ...(firstScan.diagnostics || {}), multiPage: { pagesFetched, stopReason } };
+  return {
+    result: merged,
+    pagesFetched,
+    stopReason,
+    lastRes: curRes,
+    finalPage: curPage,
+    pageInfo: info,
+  };
+}
+
+async function startSearchRequestCapture(cdp) {
+  const bodies = [];
+  cdp.on('Network.requestWillBeSent', (p) => {
+    try {
+      if (
+        p &&
+        p.request &&
+        typeof p.request.url === 'string' &&
+        p.request.url.includes('/api/talent/search/list') &&
+        p.request.method === 'POST' &&
+        p.request.postData
+      ) {
+        bodies.push(p.request.postData);
+      }
+    } catch {}
+  });
+  try { await cdp.send('Network.enable'); } catch {}
+  return bodies;
+}
+
+function lastCapturedJson(bodies) {
+  if (!bodies || !bodies.length) return null;
+  try { return JSON.parse(bodies[bodies.length - 1]); } catch { return null; }
+}
+
+async function cmdNext(args) {
+  if (args.page !== undefined && (!Number.isInteger(args.page) || args.page < 1)) {
+    throw new Error('智联 next --page 必须是 >= 1 的整数');
+  }
+  if (args.pageSize !== undefined && ![20, 50].includes(args.pageSize)) {
+    throw new Error('智联 next --page-size 只支持 20 或 50');
+  }
+  if (args.pages !== undefined && (!Number.isInteger(args.pages) || args.pages < 1 || args.pages > 50)) {
+    throw new Error('智联 next --pages 必须是 1-50 的整数');
+  }
   const { cdp } = await connectCurrent(args);
   try {
-    const here = await evaluate(cdp, 'location.href', 10000);
-    if (!/talent\/search/.test(here)) {
-      await navigate(cdp, PAGES.search);
-      await sleep(1800);
+    await ensureSearchPageReady(cdp);
+    const requestBodies = await startSearchRequestCapture(cdp);
+    const info = await evaluate(cdp, `(${zhaopinPageReadSearchInfo.toString()})()`, { timeout: 15000 });
+    if (!info || !info.condition) throw new Error('未读取到当前智联搜索条件；请先运行 zhaopin search');
+    const currentCond = info.condition;
+    const currentPageNo = Number(currentCond.pageNo) || 1;
+    const nextPage = args.page !== undefined ? args.page : currentPageNo + 1;
+    const pageSize = args.pageSize || Number(currentCond.pageSize) || 20;
+    if (args.hideCommunicated && !currentCond.filteringChatted) {
+      throw new Error('「未聊过」筛选未保持勾选；请重新运行 zhaopin search ... --hide-communicated');
     }
-
-    // 幂等起点在“选完岗位”之后：平台会按职位回放上次保存的筛选条件，
-    // 选岗后再清，才能把回放出来的条件一并清掉。
-    // （实测：清空后选岗，本科及以上 / 3-5年 会重新出现）
-
-    if (args.job) {
-      const opened = await evaluate(cdp, `(() => {
-        const sel = document.querySelector('.app-job-selector');
-        if (!sel) return { ok: false, reason: '未找到职位选择器' };
-        sel.click();
-        return { ok: true };
-      })()`, 15000);
-      if (!opened.ok) throw new Error(opened.reason);
-      await sleep(1200);
-      const chosen = await evaluate(cdp, `(() => {
-        const key = ${JSON.stringify(jobKey)};
-        const opts = Array.from(document.querySelectorAll('.app-job-selector__option, .km-option')).filter((e) => e.offsetParent);
-        const el = opts.find((e) => (e.innerText || '').replace(/\\s+/g, '').startsWith(key));
-        if (!el) return { ok: false, reason: '职位下拉里没有 ' + key };
-        el.click();
-        return { ok: true, label: (el.innerText || '').trim() };
-      })()`, 15000);
-      if (!chosen.ok) throw new Error(chosen.reason);
-      await sleep(1800);
-    }
-
-    // 清掉该职位回放的旧筛选（保留岗位与关键词）
-    const cleared = await evaluate(cdp, `(() => {
-      const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
-      const el = document.querySelector('.search-condition-panel-clear__text')
-        || Array.from(document.querySelectorAll('*')).find((e) => e.children.length === 0 && n(e.innerText) === '清空筛选');
-      if (!el) return { skipped: true };
-      (el.closest('button') || el).click();
-      return { clicked: true };
-    })()`, 15000);
-    if (cleared.clicked) await sleep(2500);
-    else console.error('提示：未找到「清空筛选」，本次可能沿用该职位的旧筛选');
-
-    const typed = await evaluate(
-      cdp,
-      `(() => {
-        const vis = (e) => e && e.offsetParent !== null;
-        const inputs = Array.from(document.querySelectorAll('input, textarea')).filter(vis);
-        const el = inputs.find((i) => String(i.className || '').includes('keyword-input'))
-          || inputs.find((i) => /搜索|职位|关键词|人才/.test((i.placeholder || '') + (i.getAttribute('aria-label') || '')))
-          || inputs[0];
-        if (!el) return { ok: false, reason: '未找到搜索输入框' };
-        el.focus();
-        const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-        setter.call(el, ${JSON.stringify(String(kw))});
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return { ok: true, value: el.value };
-      })()`,
-      15000,
-    );
-    if (!typed.ok) throw new Error(typed.reason);
-
-    await cdp.send('Input.dispatchKeyEvent', {
-      type: 'keyDown',
-      key: 'Enter',
-      code: 'Enter',
-      windowsVirtualKeyCode: 13,
-      nativeVirtualKeyCode: 13,
-    });
-    await cdp.send('Input.dispatchKeyEvent', {
-      type: 'keyUp',
-      key: 'Enter',
-      code: 'Enter',
-      windowsVirtualKeyCode: 13,
-      nativeVirtualKeyCode: 13,
-    });
-
-    // 智联搜索页回车不提交，必须点「搜 索」按钮
-    const submitted = await evaluate(
-      cdp,
-      `(() => {
-        const vis = (e) => e && e.offsetParent !== null;
-        const btn = Array.from(document.querySelectorAll('button')).filter(vis)
-          .find((b) => /搜\\s*索/.test((b.innerText || '').trim()));
-        if (!btn) return { ok: false, reason: '未找到搜索按钮' };
-        btn.click();
-        return { ok: true, label: (btn.innerText || '').trim() };
-      })()`,
-      15000,
-    );
-    if (!submitted.ok) console.error(`提示：${submitted.reason}，已尝试回车提交。`);
-
-    let count = 0;
-    for (let i = 0; i < 20; i += 1) {
-      await sleep(800);
-      count = await evaluate(
-        cdp,
-        `document.querySelectorAll('div.resume-item, [class*="resume-item"], div[role="listitem"]').length`,
-        10000,
-      );
-      if (count > 0) break;
-    }
-    await sleep(1500);
-
-    const activeState = await evaluate(cdp, `(() => {
-      const els = Array.from(document.querySelectorAll('.filter-other__item .search-selector')).filter((e) => e.offsetParent);
-      const cur = els.find((e) => /近(1天|3天|1周|1个月|2个月|6个月|1年)/.test(e.innerText || ''));
-      if (cur) {
-        if ((cur.innerText || '').includes(${JSON.stringify(activeText)})) return { ok: true, skipped: true };
-        cur.click();
-        return { ok: true };
+    const patch = {};
+    if (args.city !== undefined) {
+      if (rawIsUnlimited(args.city)) {
+        patch.expectedCityIds = [];
+      } else {
+        const tree = await openAndReadCascaderTree(cdp, {
+          triggerExpr: CITY_TRIGGER_EXPR,
+          expectedTitle: '请选择人才期望城市',
+          label: '期望工作地',
+        });
+        patch.expectedCityIds = resolveRegionTree(tree.options, args.city, { maxCount: 10, includeRegionType: true });
       }
-      // 清空筛选会把活跃度恢复成未选（显示占位符“活跃日期”）
-      const box = els.find((e) => /活跃/.test(e.innerText || ''));
-      if (!box) return { ok: false, reason: '未找到活跃时间筛选' };
-      box.click();
-      return { ok: true, unset: true };
-    })()`, 15000);
-    if (!activeState.ok) throw new Error(activeState.reason);
-    if (!activeState.skipped) {
-      await sleep(1000);
-      const activePicked = await evaluate(cdp, `(() => {
-        const opts = Array.from(document.querySelectorAll('.km-option')).filter((e) => e.offsetParent);
-        const el = opts.find((e) => (e.innerText || '').trim() === ${JSON.stringify(activeText)});
-        if (!el) return { ok: false, reason: '活跃时间下拉里没有 ' + ${JSON.stringify(activeText)}, options: [...new Set(opts.map((o) => (o.innerText || '').trim()).filter(Boolean))] };
-        el.click();
-        return { ok: true };
-      })()`, 15000);
-      if (!activePicked.ok) throw new Error(`${activePicked.reason}${activePicked.options?.length ? '；页面可选：' + activePicked.options.join(' / ') : ''}`);
-      await sleep(2000);
     }
-
-    const wanted = [
-      ['.search-education-new__selector-item', filters.edu],
-      ['.search-work-year-new .button-group__list-item', expPreset],
-      ['.search-age-new .button-group__list-item', agePreset],
-      ['.search-school-nature-new__item', args.school],
-    ].flatMap(([sel, val]) =>
-      String(val || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((t) => ({ sel, t })),
+    const r = await evaluate(
+      cdp,
+      `(${zhaopinPageGotoPage.toString()})(${JSON.stringify({ pageNo: nextPage, pageSize, patch, timeoutMs: 60000 })})`,
+      { timeout: 70000 },
     );
-    let applied = [];
-    if (wanted.length) {
-      const appliedResult = await evaluate(cdp, `(() => {
-        const wanted = ${JSON.stringify(wanted)};
-        const out = [];
-        const missing = [];
-        const available = {};
-        for (const w of wanted) {
-          const els = Array.from(document.querySelectorAll(w.sel)).filter((e) => e.offsetParent);
-          const el = els.find((e) => (e.innerText || '').trim() === w.t);
-          if (el) { el.click(); out.push(w.t); }
-          else {
-            missing.push(w.t);
-            available[w.sel] = [...new Set(els.map((e) => (e.innerText || '').trim()).filter(Boolean))];
-          }
+    if (!r || !r.ok) throw new Error(r?.reason || '翻页失败');
+    const expectedCondition = {
+      ...currentCond,
+      ...patch,
+      pageNo: nextPage,
+      pageSize,
+    };
+    const requestPayload = lastCapturedJson(requestBodies);
+    const mismatches = describeVueEchoMismatches(expectedCondition, requestPayload || r.payload);
+    if (mismatches.length) {
+      throw new Error(`智联搜索请求参数未按预期生效：${mismatches.join('；')}；停止翻页。`);
+    }
+    const firstScan = await scanCurrentPage(cdp, args);
+    let result;
+    let pagesFetched = 1;
+    let stopReason = 'current-page';
+    let finalPage = nextPage;
+    let lastRes = r;
+    let pageInfo = buildPageInfo(r, nextPage, pageSize);
+    if (args.pages && args.pages > 1) {
+      const collected = await collectExtraPages(cdp, args, r, firstScan, nextPage, pageSize, args.pages);
+      result = collected.result;
+      pagesFetched = collected.pagesFetched;
+      stopReason = collected.stopReason;
+      finalPage = collected.finalPage;
+      lastRes = collected.lastRes;
+      pageInfo = collected.pageInfo;
+    } else {
+      result = firstScan;
+    }
+    const cityInfo = args.city !== undefined
+      ? {
+          mode: 'platform_expected_city',
+          city: args.city,
+          values: (expectedCondition.expectedCityIds || []).map((x) => x.value),
         }
-        return { applied: out, missing, available };
-      })()`, 20000);
-      applied = Array.isArray(appliedResult?.applied) ? appliedResult.applied : [];
-      if (appliedResult?.missing?.length) {
-        const detail = Object.entries(appliedResult.available || {})
-          .map(([sel, values]) => `${sel}: ${values.join(' / ')}`).join('；');
-        throw new Error(`智联搜索筛选项不存在：${appliedResult.missing.join('、')}${detail ? `；页面可选：${detail}` : ''}`);
-      }
-      console.error('筛选：' + applied.join(', '));
-      await sleep(3500);
-    }
-
-    // 自定义区间：点端点箭头展开下拉 → 选值（平台无“确定”，选完即生效）
-    const clickXY = async (x, y) => {
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+      : null;
+    const hideState = args.hideCommunicated
+      ? { found: true, requested: true, checked: true, clicked: false, mode: 'vue' }
+      : { found: true, requested: false, checked: !!expectedCondition.filteringChatted, clicked: false, mode: 'vue' };
+    result.diagnostics = {
+      ...(result.diagnostics || {}),
+      cityFilter: cityInfo,
+      hideCommunicated: hideState,
+      requestEcho: requestPayload || lastRes.payload || null,
     };
-
-    const setCustom = async (groupSel, spec, unit) => {
-      // 区间控件是 v-if 的：不点「自定义」就不在 DOM 里
-      const hasRange = await evaluate(cdp, `!!document.querySelector(${JSON.stringify(groupSel + ' .search-select-two-new')})`, 5000);
-      if (!hasRange) {
-        const opened = await evaluate(cdp, `(() => {
-          const g = document.querySelector(${JSON.stringify(groupSel)});
-          if (!g) return false;
-          const el = [...g.querySelectorAll('.button-group__list-item')].find((e) => (e.innerText || '').trim() === '自定义');
-          if (!el) return false;
-          el.click();
-          return true;
-        })()`, 10000);
-        if (!opened) throw new Error(`${groupSel} 里没有「自定义」项`);
-        await sleep(1300);
-      }
-      const parts = String(spec).split(/[-,~，～至到]/).map((s) => s.trim()).filter(Boolean);
-      if (parts.length !== 2) throw new Error(`区间需要两端，如 "3-5"（收到：${spec}）`);
-      const toText = (v) => {
-        const t = String(v);
-        if (!t || t === '不限' || t === '0') return '不限';
-        if (t === '无经验' || t === '应届') return '无经验';
-        const num = parseInt(t, 10);
-        if (!Number.isFinite(num)) throw new Error(`无法识别区间端点：${t}`);
-        return `${num}${unit}`;
-      };
-      const sides = [['start', toText(parts[0])], ['end', toText(parts[1])]];
-      for (const [side, text] of sides) {
-        await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-        await sleep(250);
-        const pos = await evaluate(cdp, `(() => {
-          const e = document.querySelector(${JSON.stringify(groupSel + ' .search-select-two-new__' + side + ' .km-input__icon')});
-          if (!e) return null;
-          const r = e.getBoundingClientRect();
-          if (!r.width) return null;
-          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-        })()`, 10000);
-        if (!pos) throw new Error(`没有找到区间控件（${groupSel} ${side}）`);
-        await clickXY(pos.x, pos.y);
-        await sleep(1300);
-        const countOpts = `[...document.querySelectorAll('.km-option')].filter((e) => e.getBoundingClientRect().height > 0).length`;
-        let n = await evaluate(cdp, countOpts, 10000);
-        if (!n) { await clickXY(pos.x, pos.y); await sleep(1300); n = await evaluate(cdp, countOpts, 10000); }
-        if (!n) throw new Error(`区间下拉没有展开（${groupSel} ${side}）`);
-        const ok = await evaluate(cdp, `(() => {
-          const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
-          const o = [...document.querySelectorAll('.km-option')].filter((e) => e.getBoundingClientRect().height > 0 && n(e.innerText) === ${JSON.stringify(text)});
-          if (!o.length) return false;
-          o[o.length - 1].click();
-          return true;
-        })()`, 10000);
-        if (!ok) throw new Error(`区间下拉里没有「${text}」`);
-        await sleep(900);
-      }
-      return sides.map((s) => s[1]);
-    };
-
-    const customs = [];
-    if (expCustom) customs.push('年限 ' + (await setCustom('.search-work-year-new', expCustom, '年')).join('~'));
-    if (ageCustom) customs.push('年龄 ' + (await setCustom('.search-age-new', ageCustom, '岁')).join('~'));
-
-    const hideResult = await ensureHideCommunicated(cdp, !!args.hideCommunicated);
-
-    const condParts = [
-      `岗位=${args.job}`,
-      `关键词=${kw}`,
-      `活跃度=${activeText}${args.active ? '' : '（默认）'}`,
-      `筛选=${wanted.length ? wanted.map((w) => w.t).join(',') : '无'}`,
-    ];
-    if (args.hideCommunicated) condParts.push('过滤已聊=未聊过');
-    if (customs.length) condParts.push(`区间=${customs.join('；')}`);
-    console.error('条件：' + condParts.join('｜'));
-
-    const result = await evaluate(
-      cdp,
-      `(${pageScan.toString()})(${JSON.stringify({ limit: args.limit || 200 })})`,
-      45000,
-    );
-    result.items = enrichItems(result.items);
-    const cityResult = filterItemsByCity(result.items, args.city);
-    result.items = cityResult.items;
-    result.diagnostics = { ...(result.diagnostics || {}), cityFilter: cityResult.info, hideCommunicated: hideResult };
     if (args.out) {
       fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
       fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
       console.error(`已写入 ${args.out}`);
     }
-    if (args.json || args.envelope) {
-      emitJson(args, 'search', result, {
-        total: result.items.length,
-        hasMore: null,
-        stopReason: 'current-page',
-        effective: {
-          keyword: kw,
-          job: args.job,
-          city: args.city || null,
-          active: activeText,
-          edu: filters.edu || null,
-          hideCommunicated: !!args.hideCommunicated,
-          exp: expPreset || null,
-          age: agePreset || null,
-          school: args.school || null,
-          expCustom: expCustom || null,
-          ageCustom: ageCustom || null,
-        },
-        applied,
-        requested: wanted.map((w) => w.t),
-        diagnostics: result.diagnostics,
-      });
+    const meta = {
+      total: result.items.length,
+      hasMore: pageInfo.hasMore,
+      stopReason,
+      pageLabel: String(nextPage),
+      pageNo: finalPage,
+      startPage: nextPage,
+      pageSize,
+      platformTotal: pageInfo.platformTotal,
+      foundTotal: pageInfo.foundTotal,
+      totalPages: pageInfo.totalPages,
+      pagesFetched,
+      diagnostics: result.diagnostics,
+      note: args.pages && args.pages > 1
+        ? '跨页采集结果按 candidateId/candidateKey 去重；跨页合并后的 index 不能直接用于 click/greet（需按当前页重新 scan）'
+        : undefined,
+    };
+    if (args.json || args.envelope) emitJson(args, 'next', result, meta);
+    else {
+      console.log(`已翻页（第 ${nextPage} 页），当前卡片 ${result.items.length} 张${args.pages && args.pages > 1 ? `（共采集 ${pagesFetched} 页）` : ''}`);
+      for (const it of result.items) console.log(`#${it.index} ${it.name} ${it.age ?? ''} ${it.edu} ${it.title || ''}`);
+    }
+  } finally {
+    cdp.close();
+  }
+}
+
+function preflightSearchArgs(args) {
+  const kw = args.keyword || args._[1] || '';
+  const jobInput = String(args.job ?? '').trim();
+  const hasJobArg = !rawIsUnlimited(jobInput);
+  const explicitFilters = [
+    args.city, args.residence, args.hukou, args.edu, args.eduCustom, args.exp, args.expCustom,
+    args.age, args.ageCustom, args.active, args.gender, args.status, args.salary, args.school,
+    args.jobType, args.currentJobType, args.industry, args.currentIndustry, args.language,
+    args.resumeLevel, args.avatar, args.resumeLanguage, args.jobHopping, args.otherChatted,
+    args.jobKw, args.orgKw, args.schoolKw, args.majorKw, args.hideCommunicated, args.hideViewed,
+    args.recentWorkRelated, args.noPhone, args.sortArg,
+  ].some((v) => v !== undefined && String(v).trim() !== '');
+  if (!String(kw).trim() && !hasJobArg && !explicitFilters) {
+    throw new Error('用法: zhaopin search 需要 --keyword、--job 或至少一个筛选条件');
+  }
+  if (args.page !== undefined && (!Number.isInteger(args.page) || args.page < 1)) {
+    throw new Error('参数：智联搜索 --page 必须是 >= 1 的整数');
+  }
+  if (args.pageSize !== undefined && ![20, 50].includes(args.pageSize)) {
+    throw new Error('参数：智联搜索 --page-size 只支持 20 或 50');
+  }
+  if (args.pages !== undefined && (!Number.isInteger(args.pages) || args.pages < 1 || args.pages > 50)) {
+    throw new Error('参数：智联搜索 --pages 必须是 1-50 的整数');
+  }
+  if (args.edu && args.eduCustom) throw new Error('参数：智联搜索 --edu 与 --edu-custom 只能传一个');
+  try {
+    const filters = resolveZhaopinSearchFilters({
+      edu: args.edu,
+      exp: args.exp,
+      expCustom: args.expCustom,
+      age: args.age,
+      ageCustom: args.ageCustom,
+      active: args.active,
+    });
+    buildEducationState(filters.edu, args.eduCustom);
+    buildSchoolNaturesState(args.school);
+    buildExperienceState(filters.exp);
+    buildAgeState(filters.age);
+    normalizeZhaopinSalaryState(args.salary);
+    normalizeZhaopinGenderState(args.gender);
+    normalizeZhaopinStatusState(args.status);
+    normalizeZhaopinSortState(args.sortArg);
+    normalizeSelectorState('resumeLevels', args.resumeLevel);
+    normalizeSelectorState('includingAvatar', args.avatar);
+    normalizeSelectorState('resumeLanguage', args.resumeLanguage);
+    normalizeSelectorState('jobHopping', args.jobHopping);
+    normalizeOtherChattedState(args.otherChatted, { hasJob: hasJobArg });
+    normalizeActiveState(filters.active);
+  } catch (e) {
+    const msg = String(e && e.message || e);
+    throw new Error(msg.startsWith('参数：') ? msg : `参数：${msg}`);
+  }
+}
+
+async function cmdSearch(args) {
+  preflightSearchArgs(args);
+  const { cdp } = await connectCurrent(args);
+  try {
+    await ensureSearchPageReady(cdp);
+    const requestBodies = await startSearchRequestCapture(cdp);
+    const built = await buildNewSearchCondition(cdp, args);
+    const { condition, activeJob, effective } = built;
+    const r = await evaluate(
+      cdp,
+      `(${zhaopinPageApplySearch.toString()})(${JSON.stringify({ condition, activeJob, timeoutMs: 60000 })})`,
+      { timeout: 70000 },
+    );
+    if (!r || !r.ok) throw new Error(r?.reason || '智联搜索失败');
+    const requestPayload = lastCapturedJson(requestBodies);
+    const mismatches = describeVueEchoMismatches(condition, requestPayload || r.payload);
+    if (mismatches.length) {
+      throw new Error(`智联搜索请求参数未按预期生效：${mismatches.join('；')}；停止搜索。`);
+    }
+    const firstScan = await scanCurrentPage(cdp, args);
+    const pageSize = condition.pageSize;
+    const startPage = condition.pageNo;
+    let result;
+    let pagesFetched = 1;
+    let stopReason = 'current-page';
+    let finalPage = startPage;
+    let lastRes = r;
+    let pageInfo = buildPageInfo(r, startPage, pageSize);
+    if (args.pages && args.pages > 1) {
+      const collected = await collectExtraPages(cdp, args, r, firstScan, startPage, pageSize, args.pages);
+      result = collected.result;
+      pagesFetched = collected.pagesFetched;
+      stopReason = collected.stopReason;
+      finalPage = collected.finalPage;
+      lastRes = collected.lastRes;
+      pageInfo = collected.pageInfo;
     } else {
-      console.log(`搜索「${kw}」：${result.items.length} 张卡片，${count} 个卡片节点`);
+      result = firstScan;
+    }
+    const applied = [];
+    if (condition.keywordTagList && condition.keywordTagList.length) applied.push('keyword');
+    if (condition.job) applied.push('job');
+    if (condition.expectedCityIds.length) applied.push('city');
+    if (condition.currentCityIds.length) applied.push('residence');
+    if (condition.huKouCityIds.length) applied.push('hukou');
+    if (condition.educations) applied.push('edu');
+    if (condition.schoolNatures.length) applied.push('school');
+    if (condition.workYears.length) applied.push('exp');
+    if (condition.age.length) applied.push('age');
+    if (condition.expectedSalary.length) applied.push('salary');
+    if (condition.activeTime) applied.push('active');
+    if (condition.gender) applied.push('gender');
+    if (condition.careerStates.length) applied.push('status');
+    if (condition.expectedJobTypes.length) applied.push('job-type');
+    if (condition.currentJobTypes.length) applied.push('current-job-type');
+    if (condition.expectedIndustries.length) applied.push('industry');
+    if (condition.currentIndustries.length) applied.push('current-industry');
+    if (condition.languageSkills.length) applied.push('language');
+    if (condition.resumeLevels) applied.push('resume-level');
+    if (condition.includingAvatar !== null && condition.includingAvatar !== undefined) applied.push('avatar');
+    if (condition.resumeLanguage) applied.push('resume-language');
+    if (condition.jobHopping) applied.push('job-hopping');
+    if (condition.jobKW || condition.orgKW || condition.schoolKW || condition.majorKW) applied.push('advanced');
+    if (condition.filteringChatted) applied.push('hide-communicated');
+    if (condition.filteringRead) applied.push('hide-viewed');
+    if (condition.matchLatestWorkExperience) applied.push('recent-work-related');
+    if (condition.filteringDownloaded) applied.push('no-phone');
+    if (condition.filteringOtherChattedType !== 'DONT_FILTER') applied.push('other-chatted');
+    if (condition.sort && condition.sort.value !== 'COMPLEX') applied.push('sort');
+
+    const cityInfo = condition.expectedCityIds.length
+      ? {
+          mode: 'platform_expected_city',
+          city: effective.city,
+          values: condition.expectedCityIds.map((x) => x.value),
+        }
+      : null;
+    const hideState = {
+      found: true,
+      requested: !!args.hideCommunicated,
+      checked: !!condition.filteringChatted,
+      clicked: false,
+      mode: 'vue',
+    };
+    result.diagnostics = {
+      ...(result.diagnostics || {}),
+      cityFilter: cityInfo,
+      hideCommunicated: hideState,
+      requestEcho: requestPayload || lastRes.payload || null,
+      multiPage: args.pages && args.pages > 1 ? { pagesFetched, stopReason } : null,
+    };
+    if (args.out) {
+      fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
+      fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
+      console.error(`已写入 ${args.out}`);
+    }
+    const meta = {
+      total: result.items.length,
+      hasMore: pageInfo.hasMore,
+      stopReason,
+      pageNo: finalPage,
+      startPage,
+      pageSize,
+      platformTotal: pageInfo.platformTotal,
+      foundTotal: pageInfo.foundTotal,
+      totalPages: pageInfo.totalPages,
+      pagesFetched,
+      effective,
+      applied,
+      requested: applied,
+      diagnostics: result.diagnostics,
+      note: args.pages && args.pages > 1
+        ? '跨页采集结果按 candidateId/candidateKey 去重；跨页合并后的 index 不能直接用于 click/greet（需按当前页重新 scan）'
+        : undefined,
+    };
+    if (args.json || args.envelope) {
+      emitJson(args, 'search', result, meta);
+    } else {
+      const kw = args.keyword || args._[1] || '';
+      console.log(`搜索「${kw}」：${result.items.length} 张卡片${args.pages && args.pages > 1 ? `（共采集 ${pagesFetched} 页）` : ''}`);
       for (const it of result.items) console.log(`#${it.index} ${it.name} ${it.age ?? ''} ${it.edu} ${it.title || ''}`);
     }
   } finally {
@@ -2640,10 +3122,24 @@ function buildCapabilities() {
       search: {
         write: false,
         browser: true,
-        filters: ['keyword', 'job', 'city', 'active', 'edu', 'hide-communicated', 'exp', 'exp-custom', 'age', 'age-custom', 'school'],
-        note: '每次先清空该职位回放的旧筛选，再设本次条件；--city 按期望城市做本地筛选；--hide-communicated 勾选页面「未聊过」过滤已聊；不支持已看参数',
+        engine: 'vuex',
+        filters: [
+          'keyword', 'job', 'city', 'residence', 'hukou', 'job-type', 'current-job-type',
+          'industry', 'current-industry', 'active', 'edu', 'edu-custom', 'exp', 'exp-custom',
+          'age', 'age-custom', 'school', 'gender', 'status', 'salary', 'language',
+          'resume-level', 'avatar', 'resume-language', 'job-hopping', 'other-chatted',
+          'hide-communicated', 'hide-viewed', 'recent-work-related', 'no-phone',
+          'job-kw', 'org-kw', 'school-kw', 'major-kw', 'sort', 'page', 'page-size', 'pages',
+        ],
+        note: '通过搜索页 Vuex 状态直接设置全部平台筛选并校验 /api/talent/search/list 请求回显；--job 省略=不限职位；--city 设置平台期望工作地（多选最多10，省/市/区级联）；--salary 按平台离散档位匹配；--pages 跨页采集按 candidateId 去重；--hide-communicated=未聊过，--hide-viewed=未看过，--recent-work-related=近一段工作相关，--no-phone=未获取号码(filteringDownloaded)',
       },
-      next: { write: false, browser: true },
+      next: {
+        write: false,
+        browser: true,
+        engine: 'vuex',
+        filters: ['city', 'page', 'page-size', 'pages', 'hide-communicated'],
+        note: '沿用当前智联搜索条件，用 Vuex 状态跳转到下一页/指定页并校验请求回显；--pages 可跨页采集；--hide-communicated 只校验当前「未聊过」仍勾选',
+      },
       'im status': { write: false, browser: true },
       'im list': {
         write: false,

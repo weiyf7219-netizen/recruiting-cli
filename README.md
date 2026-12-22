@@ -116,8 +116,12 @@ tar -czf cli-2026-12-12.tar.gz CLI/
 
 ```bash
 # 智联
-zhaopin login | status | doctor | open <page> | scan | search --keyword --job | next | text | shot
+zhaopin login | status | doctor | open <page> | scan | search --keyword [--job] [筛选...] | next [--page N] [--pages N] | text | shot
 zhaopin scan --envelope | search ... --envelope | im status --envelope  # 统一外壳
+# 智联筛选：--city --residence --hukou --edu/--edu-custom --exp --age --active --gender --status --salary
+#   --school --job-type --current-job-type --industry --current-industry --language --resume-level --avatar
+#   --resume-language --job-hopping --other-chatted --hide-communicated --hide-viewed --recent-work-related --no-phone
+#   --job-kw --org-kw --school-kw --major-kw --sort --page --page-size --pages（详 zhaopin --help）
 zhaopin im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] --envelope  # 聊天列表受控滚动采集，只读
 zhaopin greet --index N --name <片段> [--confirm]     # 写，默认 dry-run
 zhaopin click --index N [--confirm]                   # 写，默认 dry-run

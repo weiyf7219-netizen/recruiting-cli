@@ -23,8 +23,8 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `doctor` | 环境 + 页面 + 选择器自检 | 否 |
 | `open <recommend\|search\|im\|jobs\|home\|URL>` | 打开页面 | 否 |
 | `scan [--json|--envelope]` | 扫当前页候选人卡片 | 否 |
-| `search --keyword <词> --job <岗位> --city <期望城市> [--edu 本科及以上] [--active 近3天] [--hide-communicated] [筛选] [--json|--envelope]` | 选岗位 + 搜索 + 筛选后扫描（每次先清空该职位回放的旧筛选；`--city` 按期望城市做本地筛选；`--hide-communicated` 勾选页面「未聊过」过滤已聊） | 否 |
-| `next [--city <期望城市>] [--hide-communicated] [--json|--envelope]` | 翻下一页并重扫（平台筛选沿用；传入 `--city` 时重新按期望城市本地筛选；带 `--hide-communicated` 校验「未聊过」仍勾选） | 否 |
+| `search --keyword <词> [--job <岗位>] [筛选...] [--json|--envelope]` | 通过搜索页 Vuex 状态设置岗位/关键词/全部平台筛选并校验请求回显后扫描（省略 `--job` = 不限职位；`--city` 是平台**期望工作地**筛选） | 否 |
+| `next [--page N] [--page-size 20\|50] [--pages N] [--city <期望城市>] [--hide-communicated] [--json|--envelope]` | 沿用当前平台筛选，跳转到下一页/指定页并重扫；`--pages` 可跨页采集；带 `--hide-communicated` 校验「未聊过」仍勾选 | 否 |
 | `im status [--json|--envelope]` | 聊天页当前 DOM：会话行 + 未读角标 + 当前会话 | 否 |
 | `im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]` | 聊天页受控滚动采集；默认 `limit=50`，可只读未读行；`--exclude-weakening` 排除灰色历史未读并在边界停止；不打开会话 | 否 |
 | `im next [--dry-run] [--json|--envelope]` | 打开第一条未读会话，读正文 + 右侧简历 | **是**（打开即已读） |
@@ -37,9 +37,32 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `stop` | 关闭浏览器 | 否 |
 | `version` / `capabilities` | 版本 / 静态能力清单（JSON，不连浏览器） | 否 |
 
-`--edu` / `--exp` / `--age` / `--active` 直接接受计划写法并自动归一化：学历 `本科及以上` 直接传，`本科` 自动转 `本科及以上`；经验 `3年及以上` 自动转 `--exp-custom "3-不限"`，`3-8年` → `--exp-custom "3-8"`，`1-3年 / 3-5年 / 5-10年` 走平台预设；年龄 `40岁及以下` → `--age-custom "不限,40"`，`20-35岁` → `--age-custom "20,35"`；活跃度 `30天内活跃` → `近1个月`、`今日活跃` → `近1天`、`3天内活跃` → `近3天`、`7天内活跃` → `近1周`。仍兼容显式 `--exp-custom` / `--age-custom`（内部先点「自定义」，再选两端；单位自动补「年」/「岁」；端点可写「不限」）。无法识别或平台没有的选项会报错并列出页面可选值，不猜近似。
+### 搜索筛选参数（Vuex 直控 + 请求回显校验）
 
-`--city` 按候选人期望城市做本地筛选（智联 CLI 当前未封装平台城市下拉）；必须是具体城市（如 `深圳`），不要把省级名称当城市。`--active` 为空时默认 `近3天`，非空时接受计划写法并映射到平台下拉（`30天内活跃` → `近1个月` 等）。`--hide-communicated` 对应页面排序栏的「未聊过」复选框，用于过滤已聊候选人；`search` 会按该开关设置勾选状态，找不到或未生效直接报错；`next --hide-communicated` 只校验勾选仍保持。
+`search` 不再逐项点 DOM，而是直接改智联搜索页 Vuex `search/searchCondition` 后触发一次搜索，并读取 `/api/talent/search/list` 请求体逐项校验回显；回显不符直接报错且不返回快照。`--job` 省略即「不限职位」。
+
+**计划原值参数**
+
+- `--edu`：`大专及以上 | 本科及以上 | 硕士及以上 | 博士`（`博士` 用平台自定义学历 `['1']`）；`--edu-custom "大专-本科"` 支持平台自定义连续区间（顺序：初中→高中→中专/中技→大专→本科→硕士→MBA/EMBA→博士）。
+- `--exp`：`无经验 | 在校/应届生 | 26年毕业 | 27年毕业 | 1-3年 | 3-5年 | 5-10年`，也支持 `3年及以上`、`3年以下`、`3-8年` 等自定义写法；`--exp-custom "3-8"` 兼容高级用法。
+- `--age`：`20-25 / 25-30 / 30-35 / 35-40 / 40以上` 及 `40岁及以下 / 40岁以上 / 20-35岁` 等；`--age-custom "25,35"` 兼容高级用法。
+- `--active`：默认 `近3天`；接受 `不限 / 近1天 / 近3天 / 近1周 / 近1个月 / 近2个月 / 近6个月 / 近1年` 及 `30天内活跃 / 今日活跃` 等计划写法。
+- `--school`：`统招 / 985 / 211 / 双一流 / 海外院校`，可逗号分隔多选。
+
+**平台筛选参数**
+
+- `--city`：平台**期望工作地**（三级级联，最多 10 项，可逗号多选，如 `"深圳,成都"`；支持省/市/区，如 `宝安区`；`不限` 或省略 = 清空期望工作地）。
+- `--residence` 现居住地、`--hukou` 户口所在地（均最多 10 项，与 `--city` 共用平台地区树）。
+- `--gender 男|女`；`--status "在职-正在找工作,在职-看看机会"`（最多 3 项）；`--salary 18K-30K`（支持 `1.8万-3万`、`1万-2万`，按平台离散档位精确匹配，不匹配会报错列出档位）。
+- `--job-type 硬件工程师`（期望职位，最多 3 项，支持 `父类 > 子类` 消歧；`电子/硬件开发` 这类分类名映射到其「全部」）；`--current-job-type` 从事职位。
+- `--industry 电子/通信/半导体`（期望行业，最多 3 项）；`--current-industry` 从事行业。
+- `--language "英语:CET6,德语"` 语言能力（`语言[:证书]`，证书可省略/用 `+` 选多个；证书省略表示无证书要求）。
+- `--resume-level 金领人才|校园人才`、`--avatar 有照片|无照片`、`--resume-language 中文简历|英文简历`、`--job-hopping "5年内工作经历<3"|"最近一份工作在职时长>1年"`。
+- 结果栏：`--hide-communicated`（未聊过）、`--hide-viewed`（未看过）、`--recent-work-related`（近一段工作相关）、`--no-phone`（未获取号码，平台状态 `filteringDownloaded`）、`--other-chatted "30天全部同事未沟通|90天全部同事未沟通|30天当前职位同事未沟通|90天当前职位同事未沟通"`（当前职位类需要同时指定 `--job`）、`--sort 综合排序|活跃优先|匹配优先|距离优先`。
+- 高级搜索：`--job-kw 硬件 --org-kw 鼎阳 --school-kw 电子 --major-kw 电子信息`。
+- 分页：`--page N`、`--page-size 20|50`、`--pages N`（跨页采集，按 `candidateId/candidateKey` 去重；跨页合并后的 `index` 不能直接用于 `click/greet`，需在当前页重新 `scan`）。
+
+`search` 的 meta 会返回 `pageNo/pageSize/total/foundTotal/platformTotal/totalPages/hasMore/pagesFetched/stopReason`，并在 `diagnostics.requestEcho` 保留实际请求体用于核对。无法识别或平台没有的选项会报错并列出可选值，不猜近似。
 
 ## 输出与稳定 ID
 
@@ -59,8 +82,8 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 
 - 写动作默认 dry-run，必须 `--confirm`。
 - 一次只点一个人。
-- 只读 DOM，不猜业务接口；平台改版先用 `doctor` / `scan` 定位。
-- `search` 每次从干净态开始：选岗位后先点「清空筛选」（平台会按职位回放上次条件），再设活跃度、学历、过滤已聊等筛选，并在 stderr 回显完整生效条件。
+- 只通过真实浏览器页面操作（DOM / Vuex 状态），不猜业务接口；平台改版先用 `doctor` / `scan` 定位。
+- `search` 从完整默认状态构造条件（不再依赖页面残留的期望工作地/旧筛选），通过 Vuex 直接写入并校验请求回显；不修改平台的保存搜索等写动作。
 - 聊天页与 51job 一样**打开即已读**（实测角标 1 → 0）；`im` 只做逐条，不做全量打开。
 - `im list` 会在 CLI 内部滚动虚拟列表并去重，不会把整页文本倒给调用方；适合按 `--limit` 分批读取未读；`--unread` 会启用页面上的「未读」筛选并保留，后续可直接用 `im next` 处理；`--exclude-weakening` 排除了灰色历史未读；不打开会话、不改平台数据。
 - 聊天页目前只读：不发消息、不发「要附件简历」（那是写动作）。

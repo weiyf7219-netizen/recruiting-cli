@@ -57,6 +57,23 @@ export function normalizeZhaopinExperience(raw) {
   };
   if (preset[compact]) return { mode: 'preset', value: preset[compact] };
 
+  const extraPreset = {
+    '无经验': '无经验',
+    '0': '无经验',
+    '在校': '在校/应届生',
+    '在校/应届生': '在校/应届生',
+    '在校生': '在校/应届生',
+    '应届': '在校/应届生',
+    '应届生': '在校/应届生',
+    '26年毕业': '26年毕业',
+    '26届': '26年毕业',
+    '2026年毕业': '26年毕业',
+    '27年毕业': '27年毕业',
+    '27届': '27年毕业',
+    '2027年毕业': '27年毕业',
+  };
+  if (extraPreset[compact]) return { mode: 'preset', value: extraPreset[compact] };
+
   const atLeast = compact.match(/^(\d{1,2})年?(?:及以上|或以上|以上|\+)$/);
   if (atLeast) {
     const n = Number(atLeast[1]);
@@ -88,7 +105,7 @@ export function normalizeZhaopinExperience(raw) {
   }
 
   throw new Error(
-    `智联搜索 --exp 取值无效：“${raw}”。可选平台预设：1-3年 / 3-5年 / 5-10年；也支持区间写法（如 3年及以上、3-8年）`,
+    `智联搜索 --exp 取值无效：“${raw}”。可选平台预设：无经验 / 在校/应届生 / 26年毕业 / 27年毕业 / 1-3年 / 3-5年 / 5-10年；也支持区间写法（如 3年及以上、3-8年）`,
   );
 }
 
