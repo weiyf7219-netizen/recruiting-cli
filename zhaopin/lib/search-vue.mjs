@@ -1072,6 +1072,45 @@ export function zhaopinPageFindComponentInfo() {
   };
 }
 
+export function zhaopinPageDismissNoviceGuide() {
+  const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+  const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const poppers = Array.from(document.querySelectorAll('.novice-guide-popper')).filter(vis);
+  if (!poppers.length) return { found: false, clicked: false };
+  for (const p of poppers) {
+    const cands = Array.from(p.querySelectorAll('button, [role="button"], a, span, div'))
+      .filter((el) => {
+        const t = norm(el.innerText);
+        return (t === '全部跳过' || t === '跳过') && vis(el);
+      })
+      .sort((a, b) => a.children.length - b.children.length);
+    if (cands[0]) {
+      cands[0].click();
+      return { found: true, clicked: true, text: norm(p.innerText).slice(0, 120) };
+    }
+  }
+  return { found: true, clicked: false, text: norm(poppers[0].innerText).slice(0, 120) };
+}
+
+export function zhaopinPageJsClickAtPoint(opts) {
+  const x = Number(opts && opts.x);
+  const y = Number(opts && opts.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return { ok: false, reason: '无效坐标' };
+  const el = document.elementFromPoint(x, y);
+  if (!el) return { ok: false, reason: 'elementFromPoint 为空' };
+  const mk = (type, buttons) => new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    view: typeof window !== 'undefined' ? window : undefined,
+    button: 0,
+    buttons,
+  });
+  el.dispatchEvent(mk('mousedown', 1));
+  el.dispatchEvent(mk('mouseup', 0));
+  el.dispatchEvent(mk('click', 0));
+  return { ok: true, tag: el.tagName || '', className: String(el.className || '') };
+}
+
 export function zhaopinPageExtractCascaderOptions() {
   const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
   const dlg = Array.from(document.querySelectorAll('.s-dialog')).find(vis);

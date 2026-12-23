@@ -64,6 +64,8 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 
 `search` 的 meta 会返回 `pageNo/pageSize/total/foundTotal/platformTotal/totalPages/hasMore/pagesFetched/stopReason`，并在 `diagnostics.requestEcho` 保留实际请求体用于核对。无法识别或平台没有的选项会报错并列出可选值，不猜近似。
 
+弹窗树筛选（`--city/--residence/--hukou/--job-type/--current-job-type/--industry/--current-industry`）会先自动关闭 `novice-guide-popper` 新手引导；若 CDP 点击未弹出 `.s-dialog`（例如后台标签页 `visibilityState=hidden` 时输入事件未送达），会自动回退为对命中元素派发页面 JS 鼠标事件并重试。仍失败时报错会附带 `visibilityState / focus / guide / dialogs / 命中元素` 等诊断信息。
+
 ## 输出与稳定 ID
 
 - `--json`：原始 data（兼容旧脚本）

@@ -38,6 +38,8 @@ import {
   zhaopinPageApplySearch,
   zhaopinPageGotoPage,
   zhaopinPageReadSearchInfo,
+  zhaopinPageDismissNoviceGuide,
+  zhaopinPageJsClickAtPoint,
   zhaopinPageExtractCascaderOptions,
 } from './search-vue.mjs';
 import {
@@ -1625,32 +1627,94 @@ async function closeVisibleDialog(cdp) {
   await sleep(300);
 }
 
+async function dismissNoviceGuide(cdp) {
+  const res = await evaluate(cdp, `(${zhaopinPageDismissNoviceGuide.toString()})()`, { timeout: 5000 })
+    .catch((e) => ({ found: false, clicked: false, error: String((e && e.message) || e) }));
+  if (res && res.clicked) await sleep(350);
+  return res || { found: false, clicked: false };
+}
+
+async function jsClickAtPoint(cdp, x, y) {
+  return evaluate(cdp, `(${zhaopinPageJsClickAtPoint.toString()})(${JSON.stringify({ x, y })})`, { timeout: 10000 });
+}
+
 async function openAndReadCascaderTree(cdp, { triggerExpr, expectedTitle, label }) {
   const existing = await waitVisibleDialog(cdp, 300);
   if (existing) {
     throw new Error(`页面已有弹窗（${existing.title.join(' ')}），无法自动打开「${label}」选择器；请先人工关闭弹窗。`);
   }
-  const found = await evaluate(cdp, `(() => {
-    const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
-    const el = (${triggerExpr});
-    if (!el || !vis(el)) return false;
-    el.scrollIntoView({ block: 'center' });
-    return true;
-  })()`, { timeout: 10000 });
-  if (!found) throw new Error(`未找到「${label}」筛选入口`);
-  await sleep(350);
-  const pos = await evaluate(cdp, `(() => {
-    const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
-    const el = (${triggerExpr});
-    if (!el || !vis(el)) return null;
-    const r = el.getBoundingClientRect();
-    if (!r.width || !r.height) return null;
-    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
-  })()`, { timeout: 10000 });
-  if (!pos) throw new Error(`无法定位「${label}」筛选入口`);
-  await clickXY(cdp, pos.x, pos.y);
-  const dlg = await waitVisibleDialog(cdp, 7000);
-  if (!dlg) throw new Error(`打开「${label}」选择弹窗失败（未出现 .s-dialog）`);
+  const attempts = [];
+  let dlg = null;
+  let lastPos = null;
+  for (let attempt = 0; attempt < 2 && !dlg; attempt += 1) {
+    if (attempt > 0) {
+      await closeVisibleDialog(cdp).catch(() => {});
+      await sleep(250);
+    }
+    const guide = await dismissNoviceGuide(cdp);
+    const found = await evaluate(cdp, `(() => {
+      const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+      const el = (${triggerExpr});
+      if (!el || !vis(el)) return false;
+      el.scrollIntoView({ block: 'center' });
+      return true;
+    })()`, { timeout: 10000 });
+    if (!found) throw new Error(`未找到「${label}」筛选入口`);
+    await sleep(350);
+    const pos = await evaluate(cdp, `(() => {
+      const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+      const el = (${triggerExpr});
+      if (!el || !vis(el)) return null;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+    })()`, { timeout: 10000 });
+    if (!pos) throw new Error(`无法定位「${label}」筛选入口`);
+    lastPos = pos;
+    let cdpError = null;
+    try {
+      await clickXY(cdp, pos.x, pos.y);
+    } catch (e) {
+      cdpError = String((e && e.message) || e);
+    }
+    dlg = await waitVisibleDialog(cdp, 1800);
+    if (dlg) {
+      attempts.push({ attempt: attempt + 1, mode: 'cdp', x: pos.x, y: pos.y, guide, cdpError });
+      break;
+    }
+    const js = await jsClickAtPoint(cdp, pos.x, pos.y).catch((e) => ({ ok: false, reason: String((e && e.message) || e) }));
+    dlg = await waitVisibleDialog(cdp, 2600);
+    attempts.push({
+      attempt: attempt + 1,
+      mode: dlg ? 'js-fallback' : 'failed',
+      x: pos.x,
+      y: pos.y,
+      guide,
+      cdpError,
+      js,
+    });
+  }
+  if (!dlg) {
+    const diag = await evaluate(cdp, `(() => {
+      const vis = (e) => e && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+      const guide = Array.from(document.querySelectorAll('.novice-guide-popper')).some(vis);
+      const dialogs = Array.from(document.querySelectorAll('.s-dialog')).filter(vis).length;
+      const p = ${JSON.stringify(lastPos)};
+      const hit = p ? document.elementFromPoint(p.x, p.y) : null;
+      return {
+        visibilityState: document.visibilityState,
+        hasFocus: document.hasFocus(),
+        guideVisible: guide,
+        dialogs,
+        hit: hit ? { tag: hit.tagName, className: String(hit.className || '') } : null,
+      };
+    })()`, { timeout: 5000 }).catch(() => null);
+    const diagText = diag
+      ? `visibility=${diag.visibilityState}, focus=${diag.hasFocus}, guide=${diag.guideVisible}, dialogs=${diag.dialogs}, hit=${diag.hit ? `${diag.hit.tag}.${diag.hit.className}` : 'null'}`
+      : 'diagnostics=null';
+    const attemptText = attempts.map((a) => `#${a.attempt}:${a.mode}${a.js && a.js.tag ? `(${a.js.tag}.${a.js.className || ''})` : ''}`).join(' ');
+    throw new Error(`打开「${label}」选择弹窗失败（未出现 .s-dialog）；诊断：${diagText}；尝试：${attemptText || 'none'}`);
+  }
   await sleep(900);
   let tree = null;
   for (let i = 0; i < 12; i += 1) {
@@ -3275,8 +3339,10 @@ async function cmdIm(args) {
 /* 简历下载：右侧姓名 → 存至本地 → 选 pdf → 保存 */
 
 async function clickXY(cdp, x, y) {
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  await cdp.send('Page.bringToFront').catch(() => {});
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 }).catch(() => {});
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
 }
 
 async function waitOk(cdp, expr, tries = 25, step = 400) {
