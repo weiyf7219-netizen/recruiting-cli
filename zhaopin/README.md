@@ -66,6 +66,8 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 
 弹窗树筛选（`--city/--residence/--hukou/--job-type/--current-job-type/--industry/--current-industry`）会先自动关闭 `novice-guide-popper` 新手引导；若 CDP 点击未弹出 `.s-dialog`（例如后台标签页 `visibilityState=hidden` 时输入事件未送达），会自动回退为对命中元素派发页面 JS 鼠标事件并重试。仍失败时报错会附带 `visibilityState / focus / guide / dialogs / 命中元素` 等诊断信息。
 
+`search` 的页面搜索/翻页等待默认 30s 上限；若遇到 `CDP Runtime.evaluate 超时` 或页面内等待超时，会自动重新加载搜索页并重试一次（成功后 `diagnostics.timeoutRecovery` 记录恢复信息），错误信息会带阶段名（如 `search:applyVueState`）和表达式摘要。
+
 ## 输出与稳定 ID
 
 - `--json`：原始 data（兼容旧脚本）

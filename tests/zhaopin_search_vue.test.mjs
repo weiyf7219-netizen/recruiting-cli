@@ -20,6 +20,9 @@ import {
   resolveJobTypeTree,
   resolveLanguageSkills,
   resolveRegionTree,
+  isSearchTimeoutMessage,
+  summarizeExpressionForError,
+  zhaopinPageApplySearch,
 } from '../zhaopin/lib/search-vue.mjs';
 import { normalizeZhaopinExperience } from '../zhaopin/lib/search-filters.mjs';
 
@@ -227,4 +230,46 @@ test('zhaopin 请求回显校验：字段匹配与 jobNumber 缺失能识别', (
     describeVueEchoMismatches({ ...cond, filteringRead: true }, payload).join(';'),
     /filteringRead/,
   );
+});
+
+test('zhaopin search timeout helpers identify recoverable timeout and summarize expression', () => {
+  assert.equal(isSearchTimeoutMessage('CDP Runtime.evaluate 超时（45000ms，阶段：search:applyVueState）'), true);
+  assert.equal(isSearchTimeoutMessage('等待智联搜索完成超时：{"code":1}'), true);
+  assert.equal(isSearchTimeoutMessage('智联搜索请求参数未按预期生效'), false);
+  assert.equal(summarizeExpressionForError('   '), '(empty)');
+  const longExpr = 'x'.repeat(300);
+  const summary = summarizeExpressionForError(longExpr);
+  assert.equal(summary.length, 180);
+  assert.match(summary, /\.\.\.$/);
+});
+
+test('zhaopinPageApplySearch returns structured timeout within deadline when search stays stuck', async () => {
+  const prevWindow = globalThis.window;
+  const searchState = {
+    isSearching: true,
+    searchTimes: 0,
+    uuidForSameConditions: 'u-1',
+    searchPayload: null,
+    searchError: null,
+  };
+  const store = {
+    state: { search: searchState },
+    commit: () => {},
+    dispatch: () => {},
+  };
+  globalThis.window = { $store: store };
+  try {
+    const started = Date.now();
+    const res = await zhaopinPageApplySearch({ condition: {}, activeJob: {}, timeoutMs: 120 });
+    const elapsed = Date.now() - started;
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /等待智联搜索完成超时/);
+    assert.equal(res.state.isSearching, true);
+    assert.equal(res.state.stage, 'isSearching-stuck');
+    assert.equal(res.state.timeoutMs, 120);
+    assert.ok(res.state.elapsedMs >= 120, `elapsedMs=${res.state.elapsedMs}`);
+    assert.ok(elapsed < 1500, `elapsed=${elapsed}`);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
 });

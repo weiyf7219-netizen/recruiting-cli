@@ -881,6 +881,17 @@ export function describeVueEchoMismatches(condition, payload) {
 
 /* --------------------------- 页面脚本 --------------------------- */
 
+export function summarizeExpressionForError(expression) {
+  const text = String(expression || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '(empty)';
+  return text.length > 180 ? `${text.slice(0, 177)}...` : text;
+}
+
+export function isSearchTimeoutMessage(message) {
+  const text = String(message || '');
+  return /CDP Runtime\.evaluate 超时|Runtime\.evaluate 超时|等待智联搜索完成超时|等待智联翻页搜索完成超时/.test(text);
+}
+
 export function zhaopinPageApplySearch(opts) {
   return (async () => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -889,7 +900,9 @@ export function zhaopinPageApplySearch(opts) {
       return { ok: false, reason: '页面缺少智联搜索 Vuex 状态（请先打开智联搜索页 /app/search）' };
     }
     const cond = opts.condition;
-    const timeoutMs = Number(opts.timeoutMs) || 60000;
+    const timeoutMs = Number(opts.timeoutMs) || 45000;
+    const startedAt = Date.now();
+    const deadline = startedAt + timeoutMs;
     try {
       store.commit('search/setIsEverMunualSearch', true);
       store.commit('search/setAutoSearchGrey', false);
@@ -900,9 +913,9 @@ export function zhaopinPageApplySearch(opts) {
       return { ok: false, reason: `写入搜索条件失败：${String(e && e.message || e)}` };
     }
     // 页面部分筛选组件对 store 有 watcher，可能自动触发一次搜索；先让它安静下来。
-    await sleep(600);
-    for (let i = 0; i < 60 && store.state.search.isSearching; i += 1) await sleep(250);
-    await sleep(200);
+    await sleep(Math.min(600, Math.max(0, deadline - Date.now())));
+    while (Date.now() < deadline && store.state.search.isSearching) await sleep(250);
+    await sleep(Math.min(200, Math.max(0, deadline - Date.now())));
 
     const before = {
       times: store.state.search.searchTimes,
@@ -918,7 +931,6 @@ export function zhaopinPageApplySearch(opts) {
       return { ok: false, reason: `触发搜索失败：${String(e && e.message || e)}` };
     }
 
-    const deadline = Date.now() + timeoutMs;
     let payload = null;
     let lastError = null;
     while (Date.now() < deadline) {
@@ -940,13 +952,17 @@ export function zhaopinPageApplySearch(opts) {
           isSearching: s.isSearching,
           searchTimes: s.searchTimes,
           searchError: s.searchError,
+          stage: s.isSearching ? 'isSearching-stuck' : 'waiting-result',
+          timeoutMs,
+          elapsedMs: Date.now() - startedAt,
         },
       };
     }
     const expectedList = Array.isArray(store.state.search.searchList)
       ? store.state.search.searchList.length
       : 0;
-    for (let i = 0; i < 40; i += 1) {
+    const cardDeadline = Math.min(deadline + 5000, Date.now() + 5000);
+    for (let i = 0; i < 40 && Date.now() < cardDeadline; i += 1) {
       const cards = document.querySelectorAll('.search-resume-item-wrap').length;
       if ((expectedList === 0 && cards === 0) || (expectedList > 0 && cards >= expectedList)) break;
       await sleep(300);
@@ -974,7 +990,9 @@ export function zhaopinPageGotoPage(opts) {
     if (!store || !store.state || !store.state.search) {
       return { ok: false, reason: '页面缺少智联搜索 Vuex 状态（请先打开智联搜索页 /app/search）' };
     }
-    const timeoutMs = Number(opts.timeoutMs) || 60000;
+    const timeoutMs = Number(opts.timeoutMs) || 45000;
+    const startedAt = Date.now();
+    const deadline = startedAt + timeoutMs;
     const patch = { ...(opts.patch || {}), pageNo: Number(opts.pageNo) || 1 };
     if (opts.pageSize) patch.pageSize = Number(opts.pageSize);
     try {
@@ -1008,7 +1026,6 @@ export function zhaopinPageGotoPage(opts) {
     } catch (e) {
       return { ok: false, reason: `翻页触发搜索失败：${String(e && e.message || e)}` };
     }
-    const deadline = Date.now() + timeoutMs;
     let payload = null;
     let lastError = null;
     while (Date.now() < deadline) {
@@ -1026,13 +1043,21 @@ export function zhaopinPageGotoPage(opts) {
       return {
         ok: false,
         reason: `等待智联翻页搜索完成超时${lastError ? `：${JSON.stringify(lastError)}` : ''}`,
-        state: { isSearching: s.isSearching, searchTimes: s.searchTimes, searchError: s.searchError },
+        state: {
+          isSearching: s.isSearching,
+          searchTimes: s.searchTimes,
+          searchError: s.searchError,
+          stage: s.isSearching ? 'isSearching-stuck' : 'waiting-result',
+          timeoutMs,
+          elapsedMs: Date.now() - startedAt,
+        },
       };
     }
     const expectedList = Array.isArray(store.state.search.searchList)
       ? store.state.search.searchList.length
       : 0;
-    for (let i = 0; i < 40; i += 1) {
+    const cardDeadline = Math.min(deadline + 5000, Date.now() + 5000);
+    for (let i = 0; i < 40 && Date.now() < cardDeadline; i += 1) {
       const cards = document.querySelectorAll('.search-resume-item-wrap').length;
       if ((expectedList === 0 && cards === 0) || (expectedList > 0 && cards >= expectedList)) break;
       await sleep(300);

@@ -41,6 +41,8 @@ import {
   zhaopinPageDismissNoviceGuide,
   zhaopinPageJsClickAtPoint,
   zhaopinPageExtractCascaderOptions,
+  summarizeExpressionForError,
+  isSearchTimeoutMessage,
 } from './search-vue.mjs';
 import {
   createImListAccumulator,
@@ -434,13 +436,14 @@ class Cdp {
     return new Cdp(ws);
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, { timeoutMs = 30000, label = '' } = {}) {
+    const limit = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : 30000;
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`CDP ${method} 超时`));
-      }, 30000);
+        reject(new Error(`CDP ${method} 超时（${limit}ms${label ? `，阶段：${label}` : ''}）`));
+      }, limit);
       this.pending.set(id, {
         resolve: (v) => {
           clearTimeout(timer);
@@ -467,14 +470,24 @@ async function connectPage(page) {
   return Cdp.open(page.webSocketDebuggerUrl);
 }
 
-async function evaluate(cdp, expression, { timeout = 30000 } = {}) {
-  const res = await cdp.send('Runtime.evaluate', {
-    expression,
-    awaitPromise: true,
-    returnByValue: true,
-    userGesture: true,
-    timeout,
-  });
+async function evaluate(cdp, expression, { timeout = 30000, label = '' } = {}) {
+  const sendTimeout = Math.max(30000, Number(timeout) + 5000);
+  let res;
+  try {
+    res = await cdp.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true,
+      timeout,
+    }, { timeoutMs: sendTimeout, label: label || 'Runtime.evaluate' });
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    if (/Runtime\.evaluate 超时/.test(msg)) {
+      throw new Error(`${msg}；表达式：${summarizeExpressionForError(expression)}`);
+    }
+    throw e;
+  }
   if (res.exceptionDetails) {
     const text =
       res.exceptionDetails.exception?.description ||
@@ -485,12 +498,12 @@ async function evaluate(cdp, expression, { timeout = 30000 } = {}) {
   return res.result?.value;
 }
 
-async function waitFor(cdp, expression, timeout = 30000, interval = 400) {
+async function waitFor(cdp, expression, timeout = 30000, interval = 400, label = '') {
   const deadline = Date.now() + timeout;
   let lastError = null;
   while (Date.now() < deadline) {
     try {
-      const ok = await evaluate(cdp, expression);
+      const ok = await evaluate(cdp, expression, { label });
       if (ok) return true;
     } catch (e) {
       lastError = e;
@@ -504,7 +517,7 @@ async function waitFor(cdp, expression, timeout = 30000, interval = 400) {
 async function navigate(cdp, url) {
   await cdp.send('Page.enable').catch(() => {});
   await cdp.send('Page.navigate', { url });
-  await waitFor(cdp, "document.readyState === 'complete'", 45000);
+  await waitFor(cdp, "document.readyState === 'complete'", 45000, 400, 'navigate:readyState');
   await sleep(1800);
 }
 
@@ -1574,7 +1587,7 @@ async function ensureHideCommunicated(cdp, enabled) {
 }
 
 async function ensureSearchPageReady(cdp) {
-  const here = await evaluate(cdp, 'location.href', { timeout: 10000 });
+  const here = await evaluate(cdp, 'location.href', { timeout: 10000, label: 'search:ensurePageReady:href' });
   if (!/\/app\/search|\/talent\/search/.test(here)) {
     await navigate(cdp, PAGES.search);
     await sleep(1800);
@@ -1584,8 +1597,21 @@ async function ensureSearchPageReady(cdp) {
     '!!(window.$store && window.$store.state && window.$store.state.search)',
     20000,
     500,
+    'search:ensurePageReady:store',
   );
   if (!ok) throw new Error('智联搜索页未就绪（找不到 window.$store.state.search）；请先执行 zhaopin open search 或检查登录');
+}
+
+async function recoverSearchPage(cdp) {
+  await navigate(cdp, PAGES.search);
+  const ok = await waitFor(
+    cdp,
+    '!!(window.$store && window.$store.state && window.$store.state.search)',
+    20000,
+    500,
+    'search:recoverReady',
+  );
+  if (!ok) throw new Error('智联搜索页重载后仍未就绪');
 }
 
 async function waitVisibleDialog(cdp, timeout = 6000) {
@@ -2064,7 +2090,7 @@ async function scanCurrentPage(cdp, args) {
   const result = await evaluate(
     cdp,
     `(${pageScan.toString()})(${JSON.stringify({ limit: args.limit || 200 })})`,
-    { timeout: 45000 },
+    { timeout: 45000, label: 'search:scanPage' },
   );
   result.items = enrichItems(result.items);
   return result;
@@ -2102,8 +2128,8 @@ async function collectExtraPages(cdp, args, firstRes, firstScan, startPage, page
     const nextPage = curPage + 1;
     const r = await evaluate(
       cdp,
-      `(${zhaopinPageGotoPage.toString()})(${JSON.stringify({ pageNo: nextPage, pageSize, timeoutMs: 60000 })})`,
-      { timeout: 70000 },
+      `(${zhaopinPageGotoPage.toString()})(${JSON.stringify({ pageNo: nextPage, pageSize, timeoutMs: 30000 })})`,
+      { timeout: 40000, label: 'search:gotoPage' },
     );
     if (!r || !r.ok) throw new Error(r?.reason || `翻到第 ${nextPage} 页失败`);
     const scan = await scanCurrentPage(cdp, args);
@@ -2196,8 +2222,8 @@ async function cmdNext(args) {
     }
     const r = await evaluate(
       cdp,
-      `(${zhaopinPageGotoPage.toString()})(${JSON.stringify({ pageNo: nextPage, pageSize, patch, timeoutMs: 60000 })})`,
-      { timeout: 70000 },
+      `(${zhaopinPageGotoPage.toString()})(${JSON.stringify({ pageNo: nextPage, pageSize, patch, timeoutMs: 30000 })})`,
+      { timeout: 40000, label: 'search:gotoPage' },
     );
     if (!r || !r.ok) throw new Error(r?.reason || '翻页失败');
     const expectedCondition = {
@@ -2331,127 +2357,154 @@ function preflightSearchArgs(args) {
   }
 }
 
+async function runSearchOnce(cdp, args, attempt = 0) {
+  await ensureSearchPageReady(cdp);
+  const requestBodies = await startSearchRequestCapture(cdp);
+  const built = await buildNewSearchCondition(cdp, args);
+  const { condition, activeJob, effective } = built;
+  const r = await evaluate(
+    cdp,
+    `(${zhaopinPageApplySearch.toString()})(${JSON.stringify({ condition, activeJob, timeoutMs: 30000 })})`,
+    { timeout: 40000, label: 'search:applyVueState' },
+  );
+  if (!r || !r.ok) throw new Error(r?.reason || '智联搜索失败');
+  const requestPayload = lastCapturedJson(requestBodies);
+  const mismatches = describeVueEchoMismatches(condition, requestPayload || r.payload);
+  if (mismatches.length) {
+    throw new Error(`智联搜索请求参数未按预期生效：${mismatches.join('；')}；停止搜索。`);
+  }
+  const firstScan = await scanCurrentPage(cdp, args);
+  const pageSize = condition.pageSize;
+  const startPage = condition.pageNo;
+  let result;
+  let pagesFetched = 1;
+  let stopReason = 'current-page';
+  let finalPage = startPage;
+  let lastRes = r;
+  let pageInfo = buildPageInfo(r, startPage, pageSize);
+  if (args.pages && args.pages > 1) {
+    const collected = await collectExtraPages(cdp, args, r, firstScan, startPage, pageSize, args.pages);
+    result = collected.result;
+    pagesFetched = collected.pagesFetched;
+    stopReason = collected.stopReason;
+    finalPage = collected.finalPage;
+    lastRes = collected.lastRes;
+    pageInfo = collected.pageInfo;
+  } else {
+    result = firstScan;
+  }
+  const applied = [];
+  if (condition.keywordTagList && condition.keywordTagList.length) applied.push('keyword');
+  if (condition.job) applied.push('job');
+  if (condition.expectedCityIds.length) applied.push('city');
+  if (condition.currentCityIds.length) applied.push('residence');
+  if (condition.huKouCityIds.length) applied.push('hukou');
+  if (condition.educations) applied.push('edu');
+  if (condition.schoolNatures.length) applied.push('school');
+  if (condition.workYears.length) applied.push('exp');
+  if (condition.age.length) applied.push('age');
+  if (condition.expectedSalary.length) applied.push('salary');
+  if (condition.activeTime) applied.push('active');
+  if (condition.gender) applied.push('gender');
+  if (condition.careerStates.length) applied.push('status');
+  if (condition.expectedJobTypes.length) applied.push('job-type');
+  if (condition.currentJobTypes.length) applied.push('current-job-type');
+  if (condition.expectedIndustries.length) applied.push('industry');
+  if (condition.currentIndustries.length) applied.push('current-industry');
+  if (condition.languageSkills.length) applied.push('language');
+  if (condition.resumeLevels) applied.push('resume-level');
+  if (condition.includingAvatar !== null && condition.includingAvatar !== undefined) applied.push('avatar');
+  if (condition.resumeLanguage) applied.push('resume-language');
+  if (condition.jobHopping) applied.push('job-hopping');
+  if (condition.jobKW || condition.orgKW || condition.schoolKW || condition.majorKW) applied.push('advanced');
+  if (condition.filteringChatted) applied.push('hide-communicated');
+  if (condition.filteringRead) applied.push('hide-viewed');
+  if (condition.matchLatestWorkExperience) applied.push('recent-work-related');
+  if (condition.filteringDownloaded) applied.push('no-phone');
+  if (condition.filteringOtherChattedType !== 'DONT_FILTER') applied.push('other-chatted');
+  if (condition.sort && condition.sort.value !== 'COMPLEX') applied.push('sort');
+
+  const cityInfo = condition.expectedCityIds.length
+    ? {
+        mode: 'platform_expected_city',
+        city: effective.city,
+        values: condition.expectedCityIds.map((x) => x.value),
+      }
+    : null;
+  const hideState = {
+    found: true,
+    requested: !!args.hideCommunicated,
+    checked: !!condition.filteringChatted,
+    clicked: false,
+    mode: 'vue',
+  };
+  result.diagnostics = {
+    ...(result.diagnostics || {}),
+    cityFilter: cityInfo,
+    hideCommunicated: hideState,
+    requestEcho: requestPayload || lastRes.payload || null,
+    multiPage: args.pages && args.pages > 1 ? { pagesFetched, stopReason } : null,
+  };
+  if (attempt > 0) {
+    result.diagnostics.timeoutRecovery = { recovered: true, attempt: attempt + 1 };
+  }
+  if (args.out) {
+    fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
+    fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
+    console.error(`已写入 ${args.out}`);
+  }
+  const meta = {
+    total: result.items.length,
+    hasMore: pageInfo.hasMore,
+    stopReason,
+    pageNo: finalPage,
+    startPage,
+    pageSize,
+    platformTotal: pageInfo.platformTotal,
+    foundTotal: pageInfo.foundTotal,
+    totalPages: pageInfo.totalPages,
+    pagesFetched,
+    effective,
+    applied,
+    requested: applied,
+    diagnostics: result.diagnostics,
+    note: args.pages && args.pages > 1
+      ? '跨页采集结果按 candidateId/candidateKey 去重；跨页合并后的 index 不能直接用于 click/greet（需按当前页重新 scan）'
+      : undefined,
+  };
+  if (args.json || args.envelope) {
+    emitJson(args, 'search', result, meta);
+  } else {
+    const kw = args.keyword || args._[1] || '';
+    console.log(`搜索「${kw}」：${result.items.length} 张卡片${args.pages && args.pages > 1 ? `（共采集 ${pagesFetched} 页）` : ''}`);
+    for (const it of result.items) console.log(`#${it.index} ${it.name} ${it.age ?? ''} ${it.edu} ${it.title || ''}`);
+  }
+}
+
 async function cmdSearch(args) {
   preflightSearchArgs(args);
   const { cdp } = await connectCurrent(args);
   try {
-    await ensureSearchPageReady(cdp);
-    const requestBodies = await startSearchRequestCapture(cdp);
-    const built = await buildNewSearchCondition(cdp, args);
-    const { condition, activeJob, effective } = built;
-    const r = await evaluate(
-      cdp,
-      `(${zhaopinPageApplySearch.toString()})(${JSON.stringify({ condition, activeJob, timeoutMs: 60000 })})`,
-      { timeout: 70000 },
-    );
-    if (!r || !r.ok) throw new Error(r?.reason || '智联搜索失败');
-    const requestPayload = lastCapturedJson(requestBodies);
-    const mismatches = describeVueEchoMismatches(condition, requestPayload || r.payload);
-    if (mismatches.length) {
-      throw new Error(`智联搜索请求参数未按预期生效：${mismatches.join('；')}；停止搜索。`);
-    }
-    const firstScan = await scanCurrentPage(cdp, args);
-    const pageSize = condition.pageSize;
-    const startPage = condition.pageNo;
-    let result;
-    let pagesFetched = 1;
-    let stopReason = 'current-page';
-    let finalPage = startPage;
-    let lastRes = r;
-    let pageInfo = buildPageInfo(r, startPage, pageSize);
-    if (args.pages && args.pages > 1) {
-      const collected = await collectExtraPages(cdp, args, r, firstScan, startPage, pageSize, args.pages);
-      result = collected.result;
-      pagesFetched = collected.pagesFetched;
-      stopReason = collected.stopReason;
-      finalPage = collected.finalPage;
-      lastRes = collected.lastRes;
-      pageInfo = collected.pageInfo;
-    } else {
-      result = firstScan;
-    }
-    const applied = [];
-    if (condition.keywordTagList && condition.keywordTagList.length) applied.push('keyword');
-    if (condition.job) applied.push('job');
-    if (condition.expectedCityIds.length) applied.push('city');
-    if (condition.currentCityIds.length) applied.push('residence');
-    if (condition.huKouCityIds.length) applied.push('hukou');
-    if (condition.educations) applied.push('edu');
-    if (condition.schoolNatures.length) applied.push('school');
-    if (condition.workYears.length) applied.push('exp');
-    if (condition.age.length) applied.push('age');
-    if (condition.expectedSalary.length) applied.push('salary');
-    if (condition.activeTime) applied.push('active');
-    if (condition.gender) applied.push('gender');
-    if (condition.careerStates.length) applied.push('status');
-    if (condition.expectedJobTypes.length) applied.push('job-type');
-    if (condition.currentJobTypes.length) applied.push('current-job-type');
-    if (condition.expectedIndustries.length) applied.push('industry');
-    if (condition.currentIndustries.length) applied.push('current-industry');
-    if (condition.languageSkills.length) applied.push('language');
-    if (condition.resumeLevels) applied.push('resume-level');
-    if (condition.includingAvatar !== null && condition.includingAvatar !== undefined) applied.push('avatar');
-    if (condition.resumeLanguage) applied.push('resume-language');
-    if (condition.jobHopping) applied.push('job-hopping');
-    if (condition.jobKW || condition.orgKW || condition.schoolKW || condition.majorKW) applied.push('advanced');
-    if (condition.filteringChatted) applied.push('hide-communicated');
-    if (condition.filteringRead) applied.push('hide-viewed');
-    if (condition.matchLatestWorkExperience) applied.push('recent-work-related');
-    if (condition.filteringDownloaded) applied.push('no-phone');
-    if (condition.filteringOtherChattedType !== 'DONT_FILTER') applied.push('other-chatted');
-    if (condition.sort && condition.sort.value !== 'COMPLEX') applied.push('sort');
-
-    const cityInfo = condition.expectedCityIds.length
-      ? {
-          mode: 'platform_expected_city',
-          city: effective.city,
-          values: condition.expectedCityIds.map((x) => x.value),
+    let firstTimeout = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await runSearchOnce(cdp, args, attempt);
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        if (attempt === 0 && isSearchTimeoutMessage(msg)) {
+          firstTimeout = msg;
+          try {
+            await recoverSearchPage(cdp);
+          } catch (re) {
+            throw new Error(`搜索超时后自动重开搜索页失败：${String((re && re.message) || re)}；首次错误：${firstTimeout}`);
+          }
+          continue;
         }
-      : null;
-    const hideState = {
-      found: true,
-      requested: !!args.hideCommunicated,
-      checked: !!condition.filteringChatted,
-      clicked: false,
-      mode: 'vue',
-    };
-    result.diagnostics = {
-      ...(result.diagnostics || {}),
-      cityFilter: cityInfo,
-      hideCommunicated: hideState,
-      requestEcho: requestPayload || lastRes.payload || null,
-      multiPage: args.pages && args.pages > 1 ? { pagesFetched, stopReason } : null,
-    };
-    if (args.out) {
-      fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
-      fs.writeFileSync(args.out, JSON.stringify(result, null, 2), 'utf8');
-      console.error(`已写入 ${args.out}`);
-    }
-    const meta = {
-      total: result.items.length,
-      hasMore: pageInfo.hasMore,
-      stopReason,
-      pageNo: finalPage,
-      startPage,
-      pageSize,
-      platformTotal: pageInfo.platformTotal,
-      foundTotal: pageInfo.foundTotal,
-      totalPages: pageInfo.totalPages,
-      pagesFetched,
-      effective,
-      applied,
-      requested: applied,
-      diagnostics: result.diagnostics,
-      note: args.pages && args.pages > 1
-        ? '跨页采集结果按 candidateId/candidateKey 去重；跨页合并后的 index 不能直接用于 click/greet（需按当前页重新 scan）'
-        : undefined,
-    };
-    if (args.json || args.envelope) {
-      emitJson(args, 'search', result, meta);
-    } else {
-      const kw = args.keyword || args._[1] || '';
-      console.log(`搜索「${kw}」：${result.items.length} 张卡片${args.pages && args.pages > 1 ? `（共采集 ${pagesFetched} 页）` : ''}`);
-      for (const it of result.items) console.log(`#${it.index} ${it.name} ${it.age ?? ''} ${it.edu} ${it.title || ''}`);
+        if (attempt > 0 && firstTimeout) {
+          throw new Error(`${msg}；首次超时后已自动重开搜索页重试 1 次仍失败（首次错误：${firstTimeout}）`);
+        }
+        throw e;
+      }
     }
   } finally {
     cdp.close();
