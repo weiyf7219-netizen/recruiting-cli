@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mapVueItemToHit } from '../job51/src/lib/search-filters.mjs';
+import { SEARCH_FORM_SCALAR_DEFAULTS, SEARCH_FORM_ARRAY_DEFAULTS } from '../job51/src/adapters/search-page.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(ROOT, 'job51', 'bin', 'job51.mjs');
@@ -111,4 +112,12 @@ test('job51 search: 参数错误在连接浏览器前以退出码 2 失败', () 
   const position = runJob51(['search', '关键词', '--position', '某岗位', '--json']);
   assert.equal(position.status, 2);
   assert.match(position.stderr, /不支持 --position/);
+});
+
+test('job51 search: 每次搜索前重置经验/学历等筛选字段，避免跨次残留', () => {
+  for (const key of ['degreeFrom', 'degreeTo', 'workYearFrom', 'workYearTo', 'resumeActiveDate', 'sex', 'jobSeekingStatus']) {
+    assert.equal(SEARCH_FORM_SCALAR_DEFAULTS[key], '', `应重置 ${key}`);
+  }
+  assert.deepEqual(SEARCH_FORM_ARRAY_DEFAULTS.age, ['', '']);
+  assert.deepEqual(SEARCH_FORM_ARRAY_DEFAULTS.expectJobArea, []);
 });

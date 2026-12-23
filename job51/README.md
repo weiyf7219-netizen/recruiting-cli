@@ -16,22 +16,26 @@ cd CLI/job51
 npm link                    # 之后可直接敲 job51
 ```
 
+> 需要本机可运行官方 `51job` 完成 `51job login`（官方负责启动浏览器与登录态）。`job51` 的所有命令都通过 CDP 连接官方已启动的浏览器，不直接调用 `51job` 可执行文件，因此不读取旧版的 `JOB51_51JOB_BIN`；若 `51job` 不在 PATH，直接用完整路径运行官方 `login` 即可。
+
 ## 命令
 
 | 命令 | 作用 | 读写 | 状态 |
 |---|---|---|---|
 | `search "<关键词>" [筛选参数] [--page N]` | 通过官方登录态直接操作人才搜索页 Vue 状态：每次调用先重置页面筛选与职位范围，再写入本次筛选并触发搜索；从 Vue `itemsForShow` 读取完整一页（50 条）。page 1 与 page N 输出同一结构（含 `platform`/`platformCandidateId`/`resumeId`/`education`/`work` 等）。`--edu/--exp/--age/--active/--school/--gender/--status` 自动识别计划写法；无精确档位的经验/年龄区间跳过并提示本地硬筛；`--salary` 不传给平台并提示本地硬筛；暂不支持 `--position` | 只读 | 已实现 |
 | `inbox count` | 新招呼 / 已读未回 / 会话行数 | 只读 | 已实现 |
-| `inbox next` | 打开第一条未读角标会话，返回正文（`--dry-run` 只看不点） | **打开即已读** | 已实现 |
-| `inbox status` | 未读角标行/条数 + 已读未回 + 平台推荐行数 | 只读 | 已实现 |
-| `inbox list [--unread]` | 全量会话行（含 `cid/name/job/badge/time/snippet`）；`--unread` 只看未读聊天行 | 只读 | 已实现 |
-| `inbox open --name X` | 指定姓名打开（同名用 `--cid` 消歧） | **打开即已读** | 已实现 |
+| `inbox next` | 打开第一条未读聊天会话，返回正文（跳过已读/平台推荐；`--dry-run` 只看不点） | **打开即已读** | 已实现 |
+| `inbox status` | 全部会话里的未读角标行/条数 + 已读未回 + 平台推荐行数 | 只读 | 已实现 |
+| `inbox list [--unread] [--max-rows N]` | 「全部职位 + 全部分类」下的全部会话行（含未读与已读，含 `cid/name/job/badge/time/snippet`）；优先读取聊天页 Vue 会话列表一次取全；`--unread` 只看未读聊天行；`--max-rows` 限制返回行数 | 只读 | 已实现 |
+| `inbox open --name X` | 在全部会话里按姓名打开（含已读；同名用 `--cid` 消歧） | **打开即已读** | 已实现 |
 | `attach-chat` | 下载会话里的附件简历（点预览组件「下载」） | 落盘 | 已实现 |
 | `attach-detail` | 从候选人详情面板取附件 | 落盘 | 已实现 |
 | `resume` | 在线简历导出 PDF（平台「保存到本地」） | 落盘 | 已实现 |
 | `invite` | 单人邀投递，默认 dry-run | **写** | 已实现 |
 | `preflight` | 查端口与标签页，不查业务 | 只读 | 已实现 |
 | `capabilities` | 输出静态能力清单（JSON，不连浏览器） | 只读 | 已实现 |
+
+> 收件列表默认定位到 51job 聊天页的「全部职位 + 全部」分类，返回全部会话（含已读）；`inbox next` 仍只挑未读聊天会话打开；读取不到聊天页会报错，不再把空页面当成功。
 
 官方命令不重复实现，直接用：
 

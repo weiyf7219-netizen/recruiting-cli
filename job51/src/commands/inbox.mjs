@@ -38,7 +38,7 @@ export async function status(args, { port }) {
   const ctx = await openChat(port);
   try {
     const st = await readState(ctx);
-    const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
+    const rows = await collectRows(ctx, { maxRounds: args.maxRounds, maxRows: args.maxRows });
     const withBadge = rows.filter((r) => r.badge > 0 && r.kind === 'chat');
     return {
       ok: true,
@@ -79,7 +79,7 @@ export function selectListRows(rows, { unread = false } = {}) {
 export async function list(args, { port }) {
   const ctx = await openChat(port);
   try {
-    const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
+    const rows = await collectRows(ctx, { maxRounds: args.maxRounds, maxRows: args.maxRows });
     return selectListRows(rows, { unread: args.unread === true });
   } finally {
     try { ctx.ws.close(); } catch {}
@@ -131,7 +131,7 @@ async function readMatchedPanel(ctx, target) {
 export async function next(args, { port }) {
   const ctx = await openChat(port);
   try {
-    const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
+    const rows = await collectRows(ctx, { maxRounds: args.maxRounds, maxRows: args.maxRows });
     const target = rows.find((r) => r.badge > 0 && r.kind === 'chat');
     if (!target) return { ok: true, opened: 0, note: '没有带未读角标的会话' };
     if (args.dryRun) return { ok: true, opened: 0, dryRun: true, target };
@@ -179,7 +179,7 @@ export async function open(args, { port }) {
   if (!args.name && !args.cid) fail('需要 --name <姓名> 或 --cid <会话ID>', 2);
   const ctx = await openChat(port);
   try {
-    const rows = await collectRows(ctx, { maxRounds: args.maxRounds });
+    const rows = await collectRows(ctx, { maxRounds: args.maxRounds, maxRows: args.maxRows });
     const resolved = resolveOpenTarget(rows, { name: args.name, cid: args.cid });
     if (!resolved.ok) {
       if (resolved.error === 'name_not_found') fail(resolved.message, 1);

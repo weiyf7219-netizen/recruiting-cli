@@ -67,9 +67,10 @@ async function main() {
     return 0;
   }
 
-  const defaultRounds = 10;
-  const maxRounds = Number(flags['max-rows']) > 0 ? Math.ceil(Number(flags['max-rows']) / 30) : defaultRounds;
-  const opts = { maxRounds, dryRun: flags['dry-run'] === true, maxChars: flags['max-chars'], unread: flags.unread === true };
+  const maxRows = Number(flags['max-rows']) > 0 ? Number(flags['max-rows']) : null;
+  const defaultRounds = 200;
+  const maxRounds = maxRows ? Math.ceil(maxRows / 30) : defaultRounds;
+  const opts = { maxRounds, maxRows, dryRun: flags['dry-run'] === true, maxChars: flags['max-chars'], unread: flags.unread === true };
 
   if (key === 'inbox list') {
     print(await inbox.list(opts, { port: resolvePort(flags.port) }), flags, inbox.humanList);

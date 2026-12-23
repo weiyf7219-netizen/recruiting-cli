@@ -139,14 +139,31 @@ export async function openChat(port) {
   const ctx = await connect(target);
   await ctx.send('Runtime.enable');
   try { await ctx.send('Page.bringToFront'); } catch {}
-  // 刚导航/刚打开时 DOM 还没挂上，等关键节点出现再读
-  for (let i = 0; i < 50; i++) {
-    let ok = false;
-    try {
-      ok = await ctx.ev(`(() => !!document.querySelector('.tab-item, .position-menu, .list-item'))()`);
-    } catch {}
-    if (ok) break;
-    await sleep(800);
+
+  const probe = () => ctx.ev(`(() => {
+    const href = location.href || '';
+    const dom = !!document.querySelector('.tab-item, .position-menu, .list-item, .conversation-list');
+    return { href, okHref: /\\/Revision\\/chat/i.test(href), dom };
+  })()`);
+
+  let info = await probe().catch(() => null);
+  let navigated = false;
+  const started = Date.now();
+  while (Date.now() - started < 30000) {
+    if (info && info.dom && info.okHref) return ctx;
+    // target URL 仍显示聊天页但实际页面可能是 about:blank/被回收：主动导航恢复一次
+    const needNav = !info || !info.okHref || /^about:blank$/i.test(String(info.href || '').trim());
+    if (needNav && !navigated) {
+      navigated = true;
+      try { await ctx.send('Page.navigate', { url: CHAT_URL }, 15000); } catch {}
+      await sleep(1200);
+    }
+    await sleep(500);
+    info = await probe().catch(() => null);
   }
-  return ctx;
+
+  try { ctx.ws.close(); } catch {}
+  const href = info && info.href ? info.href : '未知';
+  if (/\/login/i.test(href)) fail(`51job 登录态已失效（当前：${href}）。先跑：51job login`, 2);
+  fail(`51job 人才沟通页未就绪（当前：${href}）；先跑：51job login 或重开浏览器`, 3);
 }

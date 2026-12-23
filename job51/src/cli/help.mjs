@@ -22,11 +22,11 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
 
 人才沟通（逐人闭环；打开会话即已读，不可逆）
   inbox count            未读 / 已读未回 / 会话行数
-  inbox next             下一个人：行字段 + 正文（--dry-run 只看不点）
+  inbox next             下一个未读聊天：行字段 + 正文（跳过已读/平台推荐；--dry-run 只看不点）
   inbox status           未读角标行/条数 + 已读未回 + 平台推荐行数
-  inbox list             全量会话行（含 cid/name/job/badge/time/snippet）
-                         --unread 只看未读聊天行；只读，不打开、不标已读
-  inbox open --name X    指定姓名打开（--cid 消歧；--dry-run 只看不点）
+  inbox list             全部会话行（全部职位 + 全部分类，含已读；含 cid/name/job/badge/time/snippet）
+                         --unread 只看未读聊天行；--max-rows N 限制行数；只读，不打开、不标已读
+  inbox open --name X    指定姓名打开（--cid 消歧；可在全部会话中打开，含已读；--dry-run 只看不点）
 
 取件
   attach-chat            下载沟通页附件简历（--out）
@@ -45,6 +45,10 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
 
 退出码
   0 成功 / 1 业务失败 / 2 环境或参数 / 3 选择器失效
+
+环境
+  先跑 51job login 打开官方浏览器并登录；本包通过 CDP 连接该浏览器，不直接调用 51job 可执行文件
+  旧版 JOB51_51JOB_BIN 已不再读取；若 51job 不在 PATH，用完整路径运行官方 login 即可
 
 官方命令直接用 51job（本包不重复实现）
   51job login | search | greet | recommend | chat | send

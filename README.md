@@ -128,9 +128,9 @@ zhaopin click --index N [--confirm]                   # 写，默认 dry-run
 
 # 前程（job51）
 job51 preflight                                  # 端口 + 标签页
-job51 inbox count | status | next                # 队列：未读角标 > 0 的会话
-job51 inbox list [--unread] [--json]  # 会话行（含 cid），只读
-job51 inbox open --name <姓名> | --cid <会话ID>   # 点名打开（打开即已读）
+job51 inbox count | status | next                # next 只挑未读聊天会话（角标 > 0）
+job51 inbox list [--unread] [--json]  # 全部会话行（全部职位+全部分类，含已读；--unread 只看未读），只读
+job51 inbox open --name <姓名> | --cid <会话ID>   # 点名打开（含已读；打开即已读）
 job51 attach-chat   --out <path.pdf>             # 会话卡片里的附件简历
 job51 attach-detail --out <path.pdf>             # 候选人详情面板里的附件
 job51 resume        --out <path.pdf>             # 在线简历导出

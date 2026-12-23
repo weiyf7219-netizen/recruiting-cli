@@ -15,6 +15,24 @@ import { listTargets, connect, browserSend } from '../core/cdp.mjs';
 
 export const SEARCH_URL = 'https://ehire.51job.com/Revision/talent/search';
 
+// 每次搜索前必须清空的筛选标量字段；新增筛选字段时同步补这里，避免跨次搜索残留。
+export const SEARCH_FORM_SCALAR_DEFAULTS = Object.freeze({
+  keyword: '', checkSearch: '', jobId: '', jobName: '', lastSearchJobid: '', lastSearchJobName: '',
+  lastSearchFuntypeKeyword: '', companyName: '', graduateSchool: '', degreeFrom: '', degreeTo: '',
+  workYearFrom: '', workYearTo: '',
+  isLastCompany: false, isOverseasWork: false, onlyCurJobName: false, onlyCurWorkFunc: false,
+  onlyCurIndustry: false, englishLevel: '', jpLevel: '', forLang: '', forLangAbility: '', coType: '',
+  jobStatus: '', jobSeekingStatus: '', sex: '', jobTerm: '', chkLessJobHopping: '', chkUpgrading: '',
+  chkUnreadResume: '', chkHiChat: '', chkCtmidHiDeliver: '', chkSelectDssm: '0', chkSelectOpen: '',
+  chkHasPic: '', selectedTalentNew: '', resumeActiveDate: '',
+});
+
+export const SEARCH_FORM_ARRAY_DEFAULTS = Object.freeze({
+  expectJobArea: [], area: [], age: ['', ''], graduateType: [], expectSalary: ['', ''],
+  graduate: ['', ''], recentWorkTime: ['', ''], changeWorkCount: ['', ''], avgWorkTime: ['', ''],
+  expectFunc: [], expectIndustry: [], workFunc: [], industry: [], major: [],
+});
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function isSearchUrl(url) {
@@ -187,20 +205,8 @@ async function runInPage(spec) {
   // 1) 重置筛选与职位范围
   if (typeof jcf.clearSelectJob === 'function') jcf.clearSelectJob();
   try { if ('searchInputTagData' in jcf) jcf.searchInputTagData = { type: '', content: '' }; } catch {}
-  const scalarDefaults = {
-    keyword: '', checkSearch: '', jobId: '', jobName: '', lastSearchJobid: '', lastSearchJobName: '',
-    lastSearchFuntypeKeyword: '', companyName: '', graduateSchool: '', degreeFrom: '', degreeTo: '',
-    isLastCompany: false, isOverseasWork: false, onlyCurJobName: false, onlyCurWorkFunc: false,
-    onlyCurIndustry: false, englishLevel: '', jpLevel: '', forLang: '', forLangAbility: '', coType: '',
-    jobStatus: '', jobSeekingStatus: '', sex: '', jobTerm: '', chkLessJobHopping: '', chkUpgrading: '',
-    chkUnreadResume: '', chkHiChat: '', chkCtmidHiDeliver: '', chkSelectDssm: '0', chkSelectOpen: '',
-    chkHasPic: '', selectedTalentNew: '', resumeActiveDate: '',
-  };
-  const arrayDefaults = {
-    expectJobArea: [], area: [], age: ['', ''], graduateType: [], expectSalary: ['', ''],
-    graduate: ['', ''], recentWorkTime: ['', ''], changeWorkCount: ['', ''], avgWorkTime: ['', ''],
-    expectFunc: [], expectIndustry: [], workFunc: [], industry: [], major: [],
-  };
+  const scalarDefaults = spec.formDefaults || {};
+  const arrayDefaults = spec.formArrayDefaults || {};
   for (const k of Object.keys(scalarDefaults)) fd[k] = scalarDefaults[k];
   for (const k of Object.keys(arrayDefaults)) fd[k] = arrayDefaults[k];
   fd.degreeCheck = {};
@@ -341,7 +347,8 @@ export async function runSearchPage(port, spec) {
     if (!ready) {
       return { ok: false, code: 'SEARCH_VM_NOT_FOUND', message: '51job 人才搜索页未就绪（可能登录态失效或页面改版）；先跑 51job login' };
     }
-    const raw = await ctx.ev(`(${runInPage.toString()})(${JSON.stringify(spec)})`, 100000);
+    const pageSpec = { ...spec, formDefaults: SEARCH_FORM_SCALAR_DEFAULTS, formArrayDefaults: SEARCH_FORM_ARRAY_DEFAULTS };
+    const raw = await ctx.ev(`(${runInPage.toString()})(${JSON.stringify(pageSpec)})`, 100000);
     if (typeof raw === 'string') {
       try { return JSON.parse(raw); } catch { return { ok: false, code: 'SEARCH_ERROR', message: '页面返回无法解析' }; }
     }
