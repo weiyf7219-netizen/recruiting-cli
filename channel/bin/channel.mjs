@@ -41,7 +41,7 @@ const HELP = `channel ${VERSION} —— 招聘 CLI 只读适配层
   node channel/bin/channel.mjs zhaopin scan [--limit N]
   node channel/bin/channel.mjs zhaopin search --keyword <词> --job <岗位> [筛选参数]
   node channel/bin/channel.mjs zhaopin next
-  node channel/bin/channel.mjs zhaopin inbox [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N]
+  node channel/bin/channel.mjs zhaopin inbox [--unread] [--exclude-weakening] [--limit N] [--offset N] [--max-scrolls N]
 
 约定:
   - 所有平台动作默认输出统一 envelope JSON
@@ -106,7 +106,7 @@ function capabilities() {
           source: 'zhaopin',
           command: 'zhaopin im status --envelope | zhaopin im list --envelope',
           write: false,
-          note: '聊天列表只读；不打开会话。传 --limit/--max-scrolls/--exclude-weakening 时走 zhaopin im list 受控滚动采集；--unread 启用平台未读筛选',
+          note: '聊天列表只读；不打开会话。传 --limit/--offset/--max-scrolls/--exclude-weakening 时走 zhaopin im list 采集（优先 dataSources，DOM 兜底）；--unread 启用平台未读筛选',
         },
       },
     },
@@ -198,7 +198,7 @@ function buildRoute(platform, action, rawArgs) {
     const actionArgs = stripEnvelopeFlags(rawArgs);
     if (action === 'inbox') {
       const unread = actionArgs.includes('--unread');
-      const hasPaging = actionArgs.some((a) => a === '--limit' || a === '--max-scrolls' || a === '--exclude-weakening');
+      const hasPaging = actionArgs.some((a) => a === '--limit' || a === '--offset' || a === '--max-scrolls' || a === '--exclude-weakening');
       if (hasPaging) {
         return {
           source: 'zhaopin',

@@ -8,8 +8,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
   createImListAccumulator,
+  dedupeImRows,
   imRowKey,
+  mapImVirtualRows,
+  mergeImVirtualWithDom,
   selectImListRows,
+  sliceImListWindow,
   summarizeImItems,
   validateImListOptions,
 } from '../zhaopin/lib/im-list.mjs';
@@ -92,19 +96,104 @@ test('im list can exclude weakening historical unread and stop at first boundary
 test('im list option validation rejects non-positive limits', () => {
   assert.deepEqual(validateImListOptions({}), {
     limit: 50,
+    offset: 0,
     maxScrolls: 120,
     unread: false,
     excludeWeakening: false,
   });
-  assert.deepEqual(validateImListOptions({ limit: 10, maxScrolls: 20, unread: true, excludeWeakening: true }), {
+  assert.deepEqual(validateImListOptions({ limit: 10, offset: 20, maxScrolls: 30, unread: true, excludeWeakening: true }), {
     limit: 10,
-    maxScrolls: 20,
+    offset: 20,
+    maxScrolls: 30,
     unread: true,
     excludeWeakening: true,
   });
   assert.throws(() => validateImListOptions({ limit: 0 }), /--limit/);
   assert.throws(() => validateImListOptions({ limit: 1.5 }), /--limit/);
+  assert.throws(() => validateImListOptions({ offset: -1 }), /--offset/);
+  assert.throws(() => validateImListOptions({ offset: 1.5 }), /--offset/);
   assert.throws(() => validateImListOptions({ maxScrolls: 0 }), /--max-scrolls/);
+});
+
+test('im list maps virtual-list dataSources rows with unread and weakening state', () => {
+  const rows = mapImVirtualRows([
+    { sessionId: 'newGreeting', showNewMsg: true },
+    {
+      resumeNumber: 'r-001',
+      name: '张三',
+      jobTitle: '硬件工程师',
+      lastSentence: '你好',
+      lastTime: '10:00',
+      unreadCount: 2,
+    },
+    {
+      resumeNumber: 'r-002',
+      candidate: { candidateName: '李四', desiredJob: '嵌入式工程师' },
+      session: { lastMsg: '在吗', updateTime: '09:30', unreadNum: 3, unreadType: 'weakening' },
+    },
+    {
+      resumeId: 'r-003',
+      userName: '王五',
+      unreadCount: 0,
+    },
+    { sessionId: 'loading', loading: false, hasMore: true },
+  ]);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((r) => r.candidateId), ['r-001', 'r-002', 'r-003']);
+  assert.equal(rows[0].candidateKey, 'zhaopin:r-001');
+  assert.equal(rows[0].idQuality, 'strong');
+  assert.equal(rows[0].unread, 2);
+  assert.equal(rows[0].unreadState, 'active');
+  assert.equal(rows[0].isWeakening, false);
+  assert.equal(rows[1].name, '李四');
+  assert.equal(rows[1].job, '嵌入式工程师');
+  assert.equal(rows[1].msg, '在吗');
+  assert.equal(rows[1].time, '09:30');
+  assert.equal(rows[1].unread, 3);
+  assert.equal(rows[1].unreadState, 'weakening');
+  assert.equal(rows[1].isWeakening, true);
+  assert.equal(rows[2].unread, 0);
+  assert.equal(rows[2].unreadState, 'none');
+});
+
+test('im list maps platform unreadReminderType WEAK/STRONG to weakening state', () => {
+  const rows = mapImVirtualRows([
+    { sessionId: 's1', resumeNumber: 'r1', name: 'A', unreadCount: 1, unreadReminderType: 'STRONG' },
+    { sessionId: 's2', resumeNumber: 'r2', name: 'B', unreadCount: 2, unreadReminderType: 'WEAK' },
+  ]);
+  assert.equal(rows[0].isWeakening, false);
+  assert.equal(rows[0].unreadState, 'active');
+  assert.equal(rows[1].isWeakening, true);
+  assert.equal(rows[1].unreadState, 'weakening');
+});
+
+test('im list merges virtual rows with visible DOM rows for accurate unread/weakening flags', () => {
+  const virtualRows = mapImVirtualRows([
+    { resumeNumber: 'r-1', name: '张三', jobTitle: '岗位A', unreadCount: 1 },
+    { resumeNumber: 'r-2', name: '李四', jobTitle: '岗位B', unreadCount: 1 },
+  ]);
+  const merged = mergeImVirtualWithDom(virtualRows, [
+    { candidateId: 'r-2', candidateKey: 'zhaopin:r-2', name: '李四', job: '岗位B', unread: 0, isWeakening: false, unreadState: 'none' },
+  ]);
+  assert.equal(merged[1].unread, 0);
+  assert.equal(merged[1].unreadState, 'none');
+  assert.equal(merged[0].unread, 1);
+});
+
+test('im list dedupes and slices window with offset/limit while reindexing', () => {
+  const rows = [
+    { index: 0, candidateId: 'a', name: 'A', job: 'J', unread: 1 },
+    { index: 1, candidateId: 'b', name: 'B', job: 'J', unread: 1 },
+    { index: 2, candidateId: 'a', name: 'A', job: 'J', unread: 1 },
+    { index: 3, candidateId: 'c', name: 'C', job: 'J', unread: 1 },
+    { index: 4, candidateId: 'd', name: 'D', job: 'J', unread: 1 },
+  ];
+  const full = dedupeImRows(rows);
+  assert.deepEqual(full.map((r) => r.candidateId), ['a', 'b', 'c', 'd']);
+  const page = sliceImListWindow(full, { offset: 1, limit: 2 });
+  assert.deepEqual(page.map((r) => r.candidateId), ['b', 'c']);
+  assert.deepEqual(page.map((r) => r.index), [0, 1]);
+  assert.deepEqual(page.map((r) => r.domIndex), [1, 3]);
 });
 
 test('zhaopin capabilities and help expose read-only im list', () => {
@@ -113,10 +202,13 @@ test('zhaopin capabilities and help expose read-only im list', () => {
   const parsed = JSON.parse(cap.stdout);
   assert.equal(parsed.commands['im list'].write, false);
   assert.match(parsed.commands['im list'].note, /--unread/);
+  assert.match(parsed.commands['im list'].note, /--offset/);
+  assert.match(parsed.commands['im list'].note, /complete=false/);
 
   const help = runNode([ZHAOPIN, '--help']);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /im list \[--unread\] \[--exclude-weakening\] \[--limit N\]/);
+  assert.match(help.stdout, /--offset N/);
 });
 
 test('zhaopin im list invalid limit fails as argument error without browser', () => {
@@ -127,6 +219,34 @@ test('zhaopin im list invalid limit fails as argument error without browser', ()
   assert.equal(env.channel, 'zhaopin');
   assert.equal(env.action, 'im list');
   assert.equal(env.error.code, 2);
+});
+
+test('channel zhaopin inbox with offset routes to im list', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zhaopin-offset-test-'));
+  const fake = path.join(dir, 'zhaopin-fake.mjs');
+  fs.writeFileSync(
+    fake,
+    `const args = process.argv.slice(2);
+if (args[0] !== 'im' || args[1] !== 'list') process.exit(9);
+const oi = args.indexOf('--offset');
+if (oi < 0 || args[oi + 1] !== '12') process.exit(8);
+console.log(JSON.stringify({
+  schemaVersion: 1, ok: true, channel: 'zhaopin', action: 'im list',
+  data: { rows: 1, unreadRows: 1, unreadTotal: 1, items: [{ index: 0, candidateId: 'z9', name: '赵六', unread: 1 }] },
+  meta: { total: 1, hasMore: true, complete: false, stopReason: 'limit', offset: 12, nextOffset: 13 },
+  error: null
+}));`,
+    'utf8',
+  );
+  const r = runNode([CHANNEL, 'zhaopin', 'inbox', '--offset', '12', '--limit', '1'], {
+    CHANNEL_ZHAOPIN_BIN: fake,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const env = JSON.parse(r.stdout);
+  assert.equal(env.ok, true);
+  assert.equal(env.action, 'inbox');
+  assert.equal(env.meta.stopReason, 'limit');
+  assert.equal(env.meta.nextOffset, 13);
 });
 
 test('channel zhaopin inbox with limit routes to im list and keeps stopReason', () => {

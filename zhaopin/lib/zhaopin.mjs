@@ -42,7 +42,11 @@ import {
 } from './search-vue.mjs';
 import {
   createImListAccumulator,
+  dedupeImRows,
+  mapImVirtualRows,
+  mergeImVirtualWithDom,
   selectImListRows,
+  sliceImListWindow,
   summarizeImItems,
   validateImListOptions,
 } from './im-list.mjs';
@@ -108,6 +112,10 @@ function parseArgs(argv) {
     else if (a === '--limit') {
       const raw = argv[++i];
       args.limit = raw === undefined || raw === '' ? NaN : Number(raw);
+    }
+    else if (a === '--offset') {
+      const raw = argv[++i];
+      args.offset = raw === undefined || raw === '' ? NaN : Number(raw);
     }
     else if (a === '--max-scrolls') {
       const raw = argv[++i];
@@ -1153,9 +1161,11 @@ function printHelp() {
   node zhaopin.mjs next [--page N] [--page-size 20|50] [--pages N] [--city 深圳] [--hide-communicated] [--out f] [--json|--envelope]
                                          翻到下一页（或指定页）并重新扫描；平台筛选沿用；带 --hide-communicated 会校验「未聊过」仍勾选
   node zhaopin.mjs im status [--json|--envelope]     聊天页：当前 DOM 会话行 + 未读角标 + 当前会话
-  node zhaopin.mjs im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]
-                                         聊天列表只读滚动采集（默认 limit=50）；--unread 启用平台「未读」筛选；
+  node zhaopin.mjs im list [--unread] [--exclude-weakening] [--limit N] [--offset N] [--max-scrolls N] [--json|--envelope]
+                                         聊天列表只读采集（默认 limit=50，可 --offset 续采；优先读虚拟列表完整数据，DOM 滚动兜底）；
+                                         --unread 启用平台「未读」筛选；
                                          --exclude-weakening 只取当前未读、在灰色历史未读边界停止；
+                                         --offset 按结果偏移续采（配合 meta.nextOffset/hasMore）；meta.complete=false 或 stopReason=incomplete 表示完整性校验未通过；
                                          --unread 筛选会保留在页面上，方便后续 im next 处理未读；不打开会话
   node zhaopin.mjs im next [--dry-run] [--json|--envelope]    打开第一条未读会话并读正文（打开即已读）
   node zhaopin.mjs im open --name <姓名> | --index N [--dry-run] [--json|--envelope]
@@ -2698,6 +2708,139 @@ function formatImListItem(it) {
   return `#${it.index} ${it.name}${it.job ? '｜' + it.job : ''}${it.time ? '｜' + it.time : ''}${it.unread ? '｜未读' + it.unread : ''}`;
 }
 
+const IM_FIND_VIRTUAL_DATA_SOURCES_FN = `function findImVirtualDataSources() {
+  const el = document.querySelector('.im-session-list__virtual');
+  if (!el) return null;
+  const starts = [];
+  if (el.__vue__) starts.push(el.__vue__);
+  const kid = el.firstElementChild;
+  if (kid && kid.__vue__) starts.push(kid.__vue__);
+  if (!starts.length) {
+    const anyEl = el.querySelector('[class*="virtual"]');
+    if (anyEl && anyEl.__vue__) starts.push(anyEl.__vue__);
+  }
+  let best = null;
+  const seen = new Set();
+  for (const start of starts) {
+    let cur = start;
+    let depth = 0;
+    while (cur && depth < 25 && !seen.has(cur)) {
+      seen.add(cur);
+      const cands = [];
+      try { if (cur.$props && Array.isArray(cur.$props.dataSources)) cands.push(cur.$props.dataSources); } catch (e) {}
+      try { if (cur.$data && Array.isArray(cur.$data.dataSources)) cands.push(cur.$data.dataSources); } catch (e) {}
+      try { if (Array.isArray(cur.dataSources)) cands.push(cur.dataSources); } catch (e) {}
+      if (cands.length) {
+        cands.sort((a, b) => b.length - a.length);
+        if (!best || cands[0].length > best.length) best = cands[0];
+        break;
+      }
+      cur = cur.$parent;
+      depth += 1;
+    }
+    if (best) break;
+  }
+  return best;
+}`;
+
+async function readImVirtualList(cdp) {
+  return evaluate(cdp, `(() => {
+    ${IM_FIND_VIRTUAL_DATA_SOURCES_FN}
+    const ds = findImVirtualDataSources();
+    if (!ds) return { found: false, total: 0, items: [], hasMore: false, loading: false };
+    const mapRows = ${mapImVirtualRows.toString()};
+    const items = mapRows(ds);
+    const loadingItem = ds.find((x) => x && x.sessionId === 'loading') || null;
+    const tail = ds[ds.length - 1];
+    const moreSentinel = loadingItem || (tail && tail.hasMore !== undefined ? tail : null);
+    return {
+      found: true,
+      total: items.length,
+      rawTotal: ds.length,
+      items,
+      hasMore: !!(moreSentinel && moreSentinel.hasMore),
+      loading: !!(moreSentinel && moreSentinel.loading),
+    };
+  })()`, { timeout: 20000 });
+}
+
+async function readImListSignature(cdp) {
+  return evaluate(cdp, `(() => {
+    ${IM_FIND_VIRTUAL_DATA_SOURCES_FN}
+    const clean = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const ds = findImVirtualDataSources();
+    if (ds) {
+      const idOf = (x) => {
+        if (!x || typeof x !== 'object') return '';
+        const keys = ['resumeNumber', 'resumeNo', 'resumeId', 'candidateId', 'talentId', 'sessionId', 'name', 'candidateName'];
+        for (const k of keys) {
+          const v = x[k];
+          if (v !== undefined && v !== null && String(v).trim()) return String(v).trim();
+        }
+        return '';
+      };
+      return { source: 'vue', length: ds.length, first: idOf(ds[0]), last: idOf(ds[ds.length - 1]) };
+    }
+    const rows = [...document.querySelectorAll('div[role="listitem"]')].filter((e) => e.querySelector('.im-session-item'));
+    const rowKey = (r) => {
+      if (!r) return '';
+      const name = clean((r.querySelector('.im-session-item__name-title') || {}).innerText || '');
+      const time = clean((r.querySelector('.im-session-item__time') || {}).innerText || '');
+      return name + '|' + time;
+    };
+    return { source: 'dom', length: rows.length, first: rowKey(rows[0]), last: rowKey(rows[rows.length - 1]) };
+  })()`, { timeout: 10000 });
+}
+
+async function readImPageHint(cdp) {
+  return evaluate(cdp, `(() => {
+    const body = document.body ? (document.body.innerText || '') : '';
+    const m = body.match(/(\\d+)\\s*位\\s*人才等待您的回复/);
+    return m ? Number(m[1]) : null;
+  })()`, { timeout: 10000 });
+}
+
+async function readImDomSignature(cdp) {
+  return evaluate(cdp, `(() => {
+    const clean = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const sc = document.querySelector('.im-session-list__virtual');
+    const rows = [...document.querySelectorAll('div[role="listitem"]')].filter((e) => e.querySelector('.im-session-item'));
+    const keyOf = (r) => {
+      if (!r) return '';
+      const name = clean((r.querySelector('.im-session-item__name-title') || {}).innerText || '');
+      const time = clean((r.querySelector('.im-session-item__time') || {}).innerText || '');
+      return name + '|' + time;
+    };
+    return {
+      scrollTop: sc ? sc.scrollTop : -1,
+      scrollHeight: sc ? sc.scrollHeight : -1,
+      rows: rows.length,
+      first: keyOf(rows[0]),
+      last: keyOf(rows[rows.length - 1]),
+    };
+  })()`, { timeout: 10000 });
+}
+
+async function waitImDomSettled(cdp, before, timeout = 2500) {
+  const deadline = Date.now() + timeout;
+  const base = JSON.stringify(before || null);
+  let last = null;
+  let changed = false;
+  while (Date.now() < deadline) {
+    await sleep(150);
+    const sig = await readImDomSignature(cdp).catch(() => null);
+    if (!sig) continue;
+    const str = JSON.stringify(sig);
+    if (!changed && str !== base) changed = true;
+    if (changed) {
+      if (last === str) return true;
+      last = str;
+    }
+  }
+  if (!changed) await sleep(200);
+  return changed;
+}
+
 async function setImUnreadFilter(cdp, enabled) {
   const cur = await evaluate(cdp, `(() => {
     const input = document.querySelector('.side-panel-header__checkbox input');
@@ -2708,6 +2851,8 @@ async function setImUnreadFilter(cdp, enabled) {
     return { changed: false, previous: null };
   }
   if (cur === enabled) return { changed: false, previous: cur };
+  const beforeSig = await readImListSignature(cdp).catch(() => null);
+  const beforeKey = JSON.stringify(beforeSig);
   const clicked = await evaluate(cdp, `(() => {
     const input = document.querySelector('.side-panel-header__checkbox input');
     if (!input) return false;
@@ -2719,8 +2864,24 @@ async function setImUnreadFilter(cdp, enabled) {
     const input = document.querySelector('.side-panel-header__checkbox input');
     return !!input && !!input.checked === ${enabled ? 'true' : 'false'};
   })()`, 5000, 200);
-  await sleep(1200);
-  return { changed: true, previous: cur };
+  // 等页面列表数据真正切换并稳定下来，避免采到旧筛选的残留数据。
+  const deadline = Date.now() + 5000;
+  let lastChanged = null;
+  let refreshed = false;
+  while (Date.now() < deadline) {
+    await sleep(250);
+    const sig = await readImListSignature(cdp).catch(() => null);
+    if (!sig) continue;
+    const str = JSON.stringify(sig);
+    if (str === beforeKey) continue;
+    if (lastChanged === str) {
+      refreshed = true;
+      break;
+    }
+    lastChanged = str;
+  }
+  if (!refreshed) await sleep(300);
+  return { changed: true, previous: cur, listRefreshed: refreshed };
 }
 
 async function readImScrollState(cdp) {
@@ -2763,85 +2924,220 @@ async function scrollImBy(cdp, delta) {
 async function cmdImList(args) {
   const opts = validateImListOptions({
     limit: args.limit,
+    offset: args.offset,
     maxScrolls: args.maxScrolls,
     unread: args.unread === true,
     excludeWeakening: args.excludeWeakening === true,
   });
+  const collectLimit = opts.offset + opts.limit;
   const { cdp } = await connectCurrent(args);
   try {
     await ensureImPage(cdp);
     await setImUnreadFilter(cdp, opts.unread);
-    await setImScrollTop(cdp, 0);
-    await sleep(500);
+    const pageHintUnread = await readImPageHint(cdp).catch(() => null);
 
-    const acc = createImListAccumulator({ limit: opts.limit });
-    let stopReason = 'empty';
-    let stoppedByWeakening = false;
-    let scrolls = 0;
     const pickRows = (items) => selectImListRows(items, {
       unread: opts.unread,
       excludeWeakening: opts.excludeWeakening,
     });
+    let source = 'dom';
+    let virtualTotal = null;
+    let sourceExhausted = false;
+    let stopReason = 'empty';
+    let stoppedByWeakening = false;
+    let scrolls = 0;
+    let fullRows = [];
+    let windowItems = [];
+    const acc = createImListAccumulator({ limit: collectLimit });
 
-    while (true) {
-      const st = await imState(cdp);
-      const picked = pickRows(st.items);
-      acc.addRows(picked.rows);
-      if (acc.reachedLimit()) {
+    // 优先直接读 virtual-list 的 dataSources，拿到完整有序会话，避免滚动竞态漏人。
+    const snapshot0 = await readImVirtualList(cdp).catch(() => null);
+    if (snapshot0 && snapshot0.found) {
+      source = 'vue';
+      let snapshot = snapshot0;
+      sourceExhausted = !snapshot.hasMore;
+      // dataSources 末尾的 loading 哨兵带 hasMore=true 时，需要滚到底部触发加载更多，直到不再有新会话。
+      // 已经遇到 weakening 边界或凑够当前 offset+limit 窗口时无需继续加载历史。
+      let loadStable = 0;
+      while (true) {
+        const loadedRows = snapshot.items || [];
+        const prePicked = pickRows(loadedRows);
+        if (prePicked.boundary) break;
+        if (prePicked.rows.length >= opts.offset + opts.limit) break;
+        if (!snapshot.hasMore) {
+          sourceExhausted = true;
+          break;
+        }
+        if (scrolls >= opts.maxScrolls) break;
+        const prevCount = loadedRows.length;
+        const ss = await readImScrollState(cdp);
+        if (!ss) break;
+        await scrollImBy(cdp, ss.atBottom ? 0 : ss.scrollHeight + ss.clientHeight);
+        scrolls += 1;
+        let progressed = false;
+        const deadline = Date.now() + 8000;
+        for (let i = 0; Date.now() < deadline; i += 1) {
+          await sleep(300);
+          const next = await readImVirtualList(cdp).catch(() => null);
+          if (!next || !next.found) break;
+          snapshot = next;
+          if ((snapshot.items || []).length > prevCount) {
+            progressed = true;
+            break;
+          }
+          if (!snapshot.hasMore) {
+            progressed = true;
+            sourceExhausted = true;
+            break;
+          }
+          if (i === 3 || i === 8) await scrollImBy(cdp, 3000).catch(() => {});
+        }
+        if (progressed) {
+          loadStable = 0;
+          if (!snapshot.hasMore) sourceExhausted = true;
+        } else {
+          const ss2 = await readImScrollState(cdp).catch(() => null);
+          loadStable += 1;
+          if (ss2 && ss2.atBottom && loadStable >= 2) {
+            // 已在底部且多次重试都不再增长：视为平台 dataSources 已加载完（哨兵 hasMore 可能是持久值）。
+            sourceExhausted = true;
+            break;
+          }
+          if (((!ss2 || !ss2.atBottom) && loadStable >= 3)) break;
+        }
+      }
+      virtualTotal = (snapshot.items || []).length;
+      const domState = await imState(cdp).catch(() => null);
+      const merged = mergeImVirtualWithDom(snapshot.items || [], domState?.items || []);
+      const picked = pickRows(merged);
+      stoppedByWeakening = picked.boundary;
+      fullRows = dedupeImRows(picked.rows);
+      windowItems = sliceImListWindow(fullRows, { offset: opts.offset, limit: opts.limit });
+      const cutByWindow = opts.offset + windowItems.length < fullRows.length;
+      const hitLimitAtSourceEnd = windowItems.length >= opts.limit
+        && windowItems.length > 0
+        && (!sourceExhausted || cutByWindow);
+      if (!fullRows.length) {
+        stopReason = 'empty';
+      } else if (stoppedByWeakening) {
+        stopReason = cutByWindow || hitLimitAtSourceEnd ? 'limit' : 'weakening-boundary';
+      } else if (cutByWindow || hitLimitAtSourceEnd) {
         stopReason = 'limit';
-        break;
+      } else if (!sourceExhausted) {
+        stopReason = scrolls >= opts.maxScrolls ? 'max-scrolls' : 'incomplete';
+      } else {
+        stopReason = 'end';
       }
-      if (picked.boundary) {
-        stoppedByWeakening = true;
-        break;
-      }
-
-      const scrollState = await readImScrollState(cdp);
-      if (!scrollState) throw new Error('未找到智联聊天列表滚动容器');
-
-      if (scrollState.atBottom) {
-        await sleep(700);
-        const st2 = await imState(cdp);
-        const picked2 = pickRows(st2.items);
-        acc.addRows(picked2.rows);
+    } else {
+      // DOM 滚动兜底：等渲染稳定、触底轮询确认，避免懒加载慢时提前判 end。
+      await setImScrollTop(cdp, 0);
+      await sleep(400);
+      while (true) {
+        const st = await imState(cdp);
+        const picked = pickRows(st.items);
+        acc.addRows(picked.rows);
         if (acc.reachedLimit()) {
           stopReason = 'limit';
           break;
         }
-        if (picked2.boundary) {
+        if (picked.boundary) {
           stoppedByWeakening = true;
+          stopReason = 'weakening-boundary';
           break;
         }
-        const scrollState2 = await readImScrollState(cdp);
-        if (!scrollState2 || scrollState2.atBottom) {
-          stopReason = acc.size > 0 ? 'end' : 'empty';
+        const scrollState = await readImScrollState(cdp);
+        if (!scrollState) throw new Error('未找到智联聊天列表滚动容器');
+
+        if (scrollState.atBottom) {
+          let lastHeight = scrollState.scrollHeight;
+          let stable = 0;
+          let settled = false;
+          for (let i = 0; i < 16; i += 1) {
+            await sleep(300);
+            await scrollImBy(cdp, 0).catch(() => {});
+            const st2 = await imState(cdp);
+            const picked2 = pickRows(st2.items);
+            acc.addRows(picked2.rows);
+            if (acc.reachedLimit()) {
+              stopReason = 'limit';
+              settled = true;
+              break;
+            }
+            if (picked2.boundary) {
+              stoppedByWeakening = true;
+              stopReason = 'weakening-boundary';
+              settled = true;
+              break;
+            }
+            const ss = await readImScrollState(cdp);
+            if (ss && (ss.scrollHeight !== lastHeight || !ss.atBottom)) {
+              lastHeight = ss.scrollHeight;
+              stable = 0;
+              continue;
+            }
+            stable += 1;
+            if (stable >= 8) {
+              stopReason = acc.size > 0 ? 'end' : 'empty';
+              settled = true;
+              break;
+            }
+          }
+          if (!settled) stopReason = acc.size > 0 ? 'end' : 'empty';
           break;
         }
-      }
 
-      if (scrolls >= opts.maxScrolls) {
-        stopReason = 'max-scrolls';
-        break;
-      }
+        if (scrolls >= opts.maxScrolls) {
+          stopReason = 'max-scrolls';
+          break;
+        }
 
-      const step = Math.max(120, Math.floor(scrollState.clientHeight * 0.8));
-      await scrollImBy(cdp, step);
-      scrolls += 1;
-      await sleep(500);
+        const before = await readImDomSignature(cdp);
+        const step = Math.max(80, Math.floor(scrollState.clientHeight * 0.45));
+        await scrollImBy(cdp, step);
+        scrolls += 1;
+        await waitImDomSettled(cdp, before, 2500);
+      }
+      if (stoppedByWeakening) stopReason = 'weakening-boundary';
+      sourceExhausted = stopReason === 'end' || stopReason === 'empty' || stopReason === 'weakening-boundary';
+      fullRows = acc.items();
+      windowItems = sliceImListWindow(fullRows, { offset: opts.offset, limit: opts.limit });
     }
 
-    if (stoppedByWeakening) stopReason = 'weakening-boundary';
-    const items = acc.items();
+    const fullSummary = summarizeImItems(fullRows);
+    const hintNum = pageHintUnread == null ? null : Number(pageHintUnread);
+    // dataSources 路径以平台完整列表为准；页面「N位人才」提示可能含新招呼等入口，
+    // 只在 DOM 兜底且未按 weakening 边界提前停止时用它做漏采断言。
+    const canAssertHint = source === 'dom'
+      && opts.unread
+      && !stoppedByWeakening
+      && (stopReason === 'end' || stopReason === 'empty');
+    const belowHint = canAssertHint
+      && Number.isFinite(hintNum)
+      && hintNum > 0
+      && fullSummary.activeUnreadRows < hintNum;
+    if (belowHint && stopReason !== 'limit' && stopReason !== 'max-scrolls') {
+      stopReason = 'incomplete';
+    }
+    const truncated = stopReason === 'limit' || stopReason === 'max-scrolls' || stopReason === 'incomplete';
+    const complete = !truncated && !belowHint;
+    const hasMore = stopReason === 'limit' || stopReason === 'max-scrolls' || stopReason === 'incomplete';
+    const items = windowItems;
     const data = summarizeImItems(items);
     const meta = {
       total: data.rows,
-      hasMore: stopReason === 'limit' || stopReason === 'max-scrolls',
+      hasMore,
       stopReason,
+      complete,
+      source,
+      offset: opts.offset,
+      nextOffset: hasMore ? opts.offset + items.length : null,
+      expectedTotal: Number.isFinite(hintNum) ? hintNum : null,
+      virtualTotal,
       unreadOnly: opts.unread,
       filterUnread: opts.unread,
       excludeWeakening: opts.excludeWeakening,
       weakeningBoundary: stoppedByWeakening,
-      collectedRows: acc.size,
+      collectedRows: fullRows.length,
       scrolls,
       limit: opts.limit,
     };
@@ -2856,11 +3152,13 @@ async function cmdImList(args) {
         ? `达到 --limit ${opts.limit} 截断`
         : stopReason === 'max-scrolls'
           ? `达到 --max-scrolls ${opts.maxScrolls} 截断`
-          : stopReason === 'weakening-boundary'
-            ? '遇到灰色历史未读，已停止'
-            : stopReason === 'empty'
-              ? '未读到会话'
-              : '已到列表底部';
+          : stopReason === 'incomplete'
+            ? `完整性校验未通过：页面提示 ${hintNum} 人等待回复，仅采集 ${fullSummary.activeUnreadRows} 行活跃未读`
+            : stopReason === 'weakening-boundary'
+              ? '遇到灰色历史未读，已停止'
+              : stopReason === 'empty'
+                ? '未读到会话'
+                : '已到列表底部';
       console.log(`会话列表（${filterText}）共 ${data.rows} 行｜未读 ${data.unreadRows} 行 / ${data.unreadTotal} 条｜${statusText}`);
       for (const it of items) console.log(formatImListItem(it));
     }
@@ -3144,7 +3442,7 @@ function buildCapabilities() {
       'im list': {
         write: false,
         browser: true,
-        note: '聊天列表只读滚动采集；--unread 启用平台未读筛选；--exclude-weakening 排除灰色历史未读并在边界停止；--limit 默认 50；不打开会话、不标已读',
+        note: '聊天列表只读采集；优先读 virtual-list dataSources 并以 DOM 兜底滚动；--unread 启用平台未读筛选；--exclude-weakening 排除灰色历史未读并在边界停止；--limit 默认 50，--offset 可续采（配合 nextOffset/hasMore）；完整性校验失败返回 complete=false/stopReason=incomplete；不打开会话、不标已读',
       },
       'im next': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },
       'im open': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },

@@ -122,7 +122,7 @@ zhaopin scan --envelope | search ... --envelope | im status --envelope  # 统一
 #   --school --job-type --current-job-type --industry --current-industry --language --resume-level --avatar
 #   --resume-language --job-hopping --other-chatted --hide-communicated --hide-viewed --recent-work-related --no-phone
 #   --job-kw --org-kw --school-kw --major-kw --sort --page --page-size --pages（详 zhaopin --help）
-zhaopin im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] --envelope  # 聊天列表受控滚动采集，只读
+zhaopin im list [--unread] [--exclude-weakening] [--limit N] [--offset N] [--max-scrolls N] --envelope  # 聊天列表只读采集（优先 dataSources，DOM 兜底），可 --offset 续采
 zhaopin greet --index N --name <片段> [--confirm]     # 写，默认 dry-run
 zhaopin click --index N [--confirm]                   # 写，默认 dry-run
 
@@ -165,7 +165,7 @@ channel 51job search <关键词|--position 岗位>
 channel 51job recommend [岗位]
 channel 51job profile --source chat|search --name <姓名> | --resume-id <id>
 channel zhaopin scan|search|next
-channel zhaopin inbox [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N]  # 默认 im status；带分页/weakening 参数走 im list，只读
+channel zhaopin inbox [--unread] [--exclude-weakening] [--limit N] [--offset N] [--max-scrolls N]  # 默认 im status；带分页/offset/weakening 参数走 im list，只读
 ```
 
 `channel` 只暴露只读动作，默认输出统一 envelope：

@@ -26,7 +26,7 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `search --keyword <词> [--job <岗位>] [筛选...] [--json|--envelope]` | 通过搜索页 Vuex 状态设置岗位/关键词/全部平台筛选并校验请求回显后扫描（省略 `--job` = 不限职位；`--city` 是平台**期望工作地**筛选） | 否 |
 | `next [--page N] [--page-size 20\|50] [--pages N] [--city <期望城市>] [--hide-communicated] [--json|--envelope]` | 沿用当前平台筛选，跳转到下一页/指定页并重扫；`--pages` 可跨页采集；带 `--hide-communicated` 校验「未聊过」仍勾选 | 否 |
 | `im status [--json|--envelope]` | 聊天页当前 DOM：会话行 + 未读角标 + 当前会话 | 否 |
-| `im list [--unread] [--exclude-weakening] [--limit N] [--max-scrolls N] [--json|--envelope]` | 聊天页受控滚动采集；默认 `limit=50`，可只读未读行；`--exclude-weakening` 排除灰色历史未读并在边界停止；不打开会话 | 否 |
+| `im list [--unread] [--exclude-weakening] [--limit N] [--offset N] [--max-scrolls N] [--json|--envelope]` | 聊天页只读采集会话列表；优先读 virtual-list 的 `dataSources`，DOM 滚动兜底；默认 `limit=50`，用 `--offset`/`meta.nextOffset` 续采；`--exclude-weakening` 排除灰色历史未读并在边界停止；不打开会话 | 否 |
 | `im next [--dry-run] [--json|--envelope]` | 打开第一条未读会话，读正文 + 右侧简历 | **是**（打开即已读） |
 | `im open --name <姓名> \| --index N [--dry-run] [--json|--envelope]` | 指定会话打开（同名用 `--index` 消歧） | **是**（打开即已读） |
 | `resume --out <path.pdf> [--name X \| --index N]` | 下载会话里的在线简历 PDF（平台「存至本地」） | 否（可能耗点数） |
@@ -85,5 +85,6 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 - 只通过真实浏览器页面操作（DOM / Vuex 状态），不猜业务接口；平台改版先用 `doctor` / `scan` 定位。
 - `search` 从完整默认状态构造条件（不再依赖页面残留的期望工作地/旧筛选），通过 Vuex 直接写入并校验请求回显；不修改平台的保存搜索等写动作。
 - 聊天页与 51job 一样**打开即已读**（实测角标 1 → 0）；`im` 只做逐条，不做全量打开。
-- `im list` 会在 CLI 内部滚动虚拟列表并去重，不会把整页文本倒给调用方；适合按 `--limit` 分批读取未读；`--unread` 会启用页面上的「未读」筛选并保留，后续可直接用 `im next` 处理；`--exclude-weakening` 排除了灰色历史未读；不打开会话、不改平台数据。
+- `im list` 会在 CLI 内部优先读取聊天列表 virtual-list 的 `dataSources`（拿到完整会话后不再依赖滚动时机），拿不到时再用 DOM 滚动兜底并轮询等待渲染稳定；结果按 `candidateId/candidateKey` 去重，不会把整页文本倒给调用方；适合按 `--limit` 分批读取未读，截断时用 `meta.nextOffset` 配合 `--offset` 续采；`--unread` 会启用页面上的「未读」筛选并保留，后续可直接用 `im next` 处理；`--exclude-weakening` 排除了灰色历史未读；不打开会话、不改平台数据。
+- `im list` 的 `meta` 除了 `rows/unreadRows/unreadTotal/activeUnreadRows/weakeningRows` 外，还返回 `source`（`vue`/`dom`）、`complete`、`stopReason`、`expectedTotal`（页面「N位人才等待您的回复」）、`virtualTotal`、`offset`、`nextOffset`、`hasMore`。`stopReason` 取值：`end`（列表到底）、`limit`（达到 `--limit`）、`max-scrolls`、`weakening-boundary`、`incomplete`（`dataSources` 仍有更多但未能加载，或 DOM 兜底时页面提示数量大于实际采集的活跃未读数）、`empty`。`complete=false` 或 `stopReason:"incomplete"` 时不能把结果当全量，应按 `nextOffset` 继续补采或报错。
 - 聊天页目前只读：不发消息、不发「要附件简历」（那是写动作）。
