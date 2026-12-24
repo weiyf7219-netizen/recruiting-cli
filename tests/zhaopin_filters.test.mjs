@@ -31,12 +31,17 @@ test('zhaopin 经验：预设档位与自定义区间自动分流', () => {
   assert.throws(() => normalizeZhaopinExperience('很久'), /--exp 取值无效/);
 });
 
-test('zhaopin 年龄：计划写法自动转自定义区间', () => {
+test('zhaopin 年龄：预设保留 preset，其他写法自动转自定义区间', () => {
+  assert.deepEqual(normalizeZhaopinAge('20-25'), { mode: 'preset', value: '20-25' });
+  assert.deepEqual(normalizeZhaopinAge('25-30'), { mode: 'preset', value: '25-30' });
+  assert.deepEqual(normalizeZhaopinAge('30-35岁'), { mode: 'preset', value: '30-35' });
+  assert.deepEqual(normalizeZhaopinAge('35-40'), { mode: 'preset', value: '35-40' });
+  assert.deepEqual(normalizeZhaopinAge('40以上'), { mode: 'preset', value: '40以上' });
   assert.deepEqual(normalizeZhaopinAge('40岁及以下'), { mode: 'custom', value: '不限,40' });
   assert.deepEqual(normalizeZhaopinAge('40岁以上'), { mode: 'custom', value: '40,不限' });
   assert.deepEqual(normalizeZhaopinAge('20-35'), { mode: 'custom', value: '20,35' });
   assert.deepEqual(normalizeZhaopinAge('20-35岁'), { mode: 'custom', value: '20,35' });
-  assert.deepEqual(normalizeZhaopinAge('25，30岁'), { mode: 'custom', value: '25,30' });
+  assert.deepEqual(normalizeZhaopinAge('25，30岁'), { mode: 'preset', value: '25-30' });
   assert.deepEqual(normalizeZhaopinAge('不限'), { mode: 'none', value: '' });
   assert.throws(() => normalizeZhaopinAge('中年'), /--age 取值无效/);
 });

@@ -35,6 +35,7 @@ import {
   resolveIndustryTree,
   resolveLanguageSkills,
   describeVueEchoMismatches,
+  describeZhaopinStatusScope,
   zhaopinPageApplySearch,
   zhaopinPageGotoPage,
   zhaopinPageReadSearchInfo,
@@ -595,6 +596,21 @@ function pageScan(opts = {}) {
     const parts = [name, job, company].map((x) => String(x || '').replace(/\s+/g, ' ').trim());
     return `zhaopin:weak:${parts.join('|')}`;
   };
+  const classifyCareerStatus = (raw) => {
+    const label = String(raw || '').trim();
+    const map = {
+      '在职-正在找工作': ['在职-正在找工作', '1'],
+      '在校-正在找工作': ['在职-正在找工作', '1'],
+      '离职-正在找工作': ['离职-正在找工作', '2'],
+      '离校-正在找工作': ['离职-正在找工作', '2'],
+      '在职-看看机会': ['在职-看看机会', '4'],
+      '在校-看看机会': ['在职-看看机会', '4'],
+      '在职-暂不找工作': ['在职-暂不找工作', '3'],
+      '在校-暂不找工作': ['在职-暂不找工作', '3'],
+    };
+    const hit = map[label];
+    return hit ? { group: hit[0], groupValue: hit[1] } : { group: '', groupValue: '' };
+  };
   const docs = [{ label: 'top', doc: document, frame: null }];
   for (const iframe of document.querySelectorAll('iframe')) {
     try {
@@ -690,6 +706,8 @@ function pageScan(opts = {}) {
         desiredCity: '',
         desiredJob: '',
         careerStatus: '',
+        careerStatusGroup: '',
+        careerStatusGroupValue: '',
         connected: '',
         company: '',
         title: '',
@@ -870,6 +888,7 @@ function pageScan(opts = {}) {
     const desiredCity = pick(el, ['.desired-city']);
     const desiredJob = pick(el, ['.desired-job-type']);
     const careerStatus = pick(el, ['.career-status-label']);
+    const statusGroup = classifyCareerStatus(careerStatus);
     const connected = /继续聊天|继续沟通|沟通中/.test(c.text)
       ? '已沟通'
       : /可以聊聊|立即聊|打招呼|立即沟通/.test(c.text)
@@ -914,6 +933,8 @@ function pageScan(opts = {}) {
       desiredCity,
       desiredJob,
       careerStatus,
+      careerStatusGroup: statusGroup.group || '',
+      careerStatusGroupValue: statusGroup.groupValue || '',
       connected,
       company,
       title,
@@ -1162,7 +1183,7 @@ function printHelp() {
                                          平台筛选：
                                            --city 深圳[,广州]（期望工作地，最多10；省/市/区级联）
                                            --residence 深圳（现居住地）  --hukou 深圳（户口所在地）
-                                           --gender 男|女  --status 在职-正在找工作,在职-看看机会
+                                           --gender 男|女  --status 在职-正在找工作,在职-看看机会（平台 4 组会同时覆盖 在校/离校 变体）
                                            --salary 18K-30K / 1.8万-3万（平台离散档位，不匹配会报错列出档位）
                                            --school 统招[,985]  --job-type 硬件工程师（期望职位，最多3）  --current-job-type 硬件工程师（从事职位）
                                            --industry 电子/通信/半导体（期望行业）  --current-industry 电子/通信/半导体（从事行业）
@@ -2059,6 +2080,7 @@ async function buildNewSearchCondition(cdp, args) {
     ageCustom: ageCustom || null,
     gender: condition.gender?.label || null,
     status: condition.careerStates.map((x) => x.label),
+    statusScope: describeZhaopinStatusScope(condition.careerStates),
     salary: args.salary || null,
     residence: condition.currentCityIds.map((x) => x.label).join(',') || null,
     hukou: condition.huKouCityIds.map((x) => x.label).join(',') || null,
@@ -3548,7 +3570,7 @@ function buildCapabilities() {
           'hide-communicated', 'hide-viewed', 'recent-work-related', 'no-phone',
           'job-kw', 'org-kw', 'school-kw', 'major-kw', 'sort', 'page', 'page-size', 'pages',
         ],
-        note: '通过搜索页 Vuex 状态直接设置全部平台筛选并校验 /api/talent/search/list 请求回显；--job 省略=不限职位；--city 设置平台期望工作地（多选最多10，省/市/区级联）；--salary 按平台离散档位匹配；--pages 跨页采集按 candidateId 去重；--hide-communicated=未聊过，--hide-viewed=未看过，--recent-work-related=近一段工作相关，--no-phone=未获取号码(filteringDownloaded)',
+        note: '通过搜索页 Vuex 状态直接设置全部平台筛选并校验 /api/talent/search/list 请求回显；--job 省略=不限职位；--city 设置平台期望工作地（多选最多10，省/市/区级联）；--salary 按平台离散档位匹配；--pages 跨页采集按 candidateId 去重；--hide-communicated=未聊过，--hide-viewed=未看过，--recent-work-related=近一段工作相关，--no-phone=未获取号码(filteringDownloaded)；--age 平台预设保留在 effective.age；--status 平台 4 组分别覆盖 在职/在校、离职/离校 等卡片状态，卡片输出 careerStatus 原文及 careerStatusGroup/careerStatusGroupValue',
       },
       next: {
         write: false,

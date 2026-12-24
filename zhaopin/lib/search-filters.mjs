@@ -109,11 +109,22 @@ export function normalizeZhaopinExperience(raw) {
   );
 }
 
+/** 平台年龄预设：页面 label -> 页面值/请求区间 */
+export const ZHAOPIN_AGE_PRESETS = {
+  '20-25': ['20', '25'],
+  '25-30': ['25', '30'],
+  '30-35': ['30', '35'],
+  '35-40': ['35', '40'],
+  '40以上': ['40', '不限'],
+};
+
 /** @returns {{ mode: 'none'|'preset'|'custom', value: string }} */
 export function normalizeZhaopinAge(raw) {
   const token = String(raw ?? '').trim();
   if (!token || token === '不限') return { mode: 'none', value: '' };
   const compact = token.replace(/\s+/g, '').replace(/[～~]/g, '-').replace(/，/g, ',');
+
+  if (compact === '40以上') return { mode: 'preset', value: '40以上' };
 
   const atMost = compact.match(/^(\d{1,2})岁?(?:及以下|以下|以内)$/);
   if (atMost) {
@@ -140,11 +151,13 @@ export function normalizeZhaopinAge(raw) {
     if (!Number.isInteger(low) || !Number.isInteger(high) || low > high || low < 16 || high > 60) {
       throw new Error(`智联搜索 --age 区间无效：“${raw}”（应为 低-高，年龄 16-60）`);
     }
+    const key = `${low}-${high}`;
+    if (ZHAOPIN_AGE_PRESETS[key]) return { mode: 'preset', value: key };
     return { mode: 'custom', value: `${low},${high}` };
   }
 
   throw new Error(
-    `智联搜索 --age 取值无效：“${raw}”。支持预设写法（如 25-30）或区间写法（如 20-35岁、40岁及以下、40岁以上）`,
+    `智联搜索 --age 取值无效：“${raw}”。支持平台预设 ${Object.keys(ZHAOPIN_AGE_PRESETS).join(' / ')} 或区间写法（如 20-35岁、40岁及以下、40岁以上）`,
   );
 }
 

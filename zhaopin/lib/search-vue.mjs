@@ -5,6 +5,8 @@
  * 归一化成页面状态对象，并提供解析（城市/职位/行业树）、以及请求回显校验。
  */
 
+import { ZHAOPIN_AGE_PRESETS } from './search-filters.mjs';
+
 export const ZHAOPIN_EDU_PRESETS = {
   '大专及以上': { label: '大专及以上', value: '5', realVal: ['5', '4', '3', '10', '1'] },
   '本科及以上': { label: '本科及以上', value: '4', realVal: ['4', '3', '10', '1'] },
@@ -30,12 +32,30 @@ export const ZHAOPIN_SCHOOL_NATURES = [
   { label: '海外院校', value: 'SCHOOL_OVERSEASE' },
 ];
 
-export const ZHAOPIN_STATUS_OPTIONS = [
-  { label: '在职-正在找工作', value: '1' },
-  { label: '离职-正在找工作', value: '2' },
-  { label: '在职-看看机会', value: '4' },
-  { label: '在职-暂不找工作', value: '3' },
+export const ZHAOPIN_CAREER_STATUS_GROUPS = [
+  {
+    label: '在职-正在找工作',
+    value: '1',
+    cardStatuses: ['在职-正在找工作', '在校-正在找工作'],
+  },
+  {
+    label: '离职-正在找工作',
+    value: '2',
+    cardStatuses: ['离职-正在找工作', '离校-正在找工作'],
+  },
+  {
+    label: '在职-看看机会',
+    value: '4',
+    cardStatuses: ['在职-看看机会', '在校-看看机会'],
+  },
+  {
+    label: '在职-暂不找工作',
+    value: '3',
+    cardStatuses: ['在职-暂不找工作', '在校-暂不找工作'],
+  },
 ];
+
+export const ZHAOPIN_STATUS_OPTIONS = ZHAOPIN_CAREER_STATUS_GROUPS.map(({ label, value }) => ({ label, value }));
 
 export const ZHAOPIN_SORT_OPTIONS = [
   { label: '综合排序', key: 'complex', value: 'COMPLEX', version: 17 },
@@ -283,7 +303,16 @@ export function buildExperienceState(exp) {
 export function buildAgeState(age) {
   if (!age || age.mode === 'none' || !age.value) return [];
   if (age.mode === 'preset') {
-    if (age.value === '40以上' || age.value === '40岁及以上') return [{ label: '40岁', value: '40' }];
+    if (age.value === '40岁及以上') return [{ label: '40岁', value: '40' }];
+    const preset = ZHAOPIN_AGE_PRESETS[age.value];
+    if (!preset) throw new Error(`智联搜索 --age 取值无效：“${age.value}”`);
+    const low = Number(preset[0]);
+    if (preset[1] === '不限') return [{ label: `${low}岁`, value: String(low) }];
+    const high = Number(preset[1]);
+    return [
+      { label: `${low}岁`, value: String(low) },
+      { label: `${high}岁`, value: String(high) },
+    ];
   }
   const parts = String(age.value).split(',').map((s) => s.trim());
   if (parts.length !== 2) throw new Error(`智联搜索 --age 区间无效：“${age.value}”`);
@@ -385,6 +414,27 @@ export function normalizeZhaopinGenderState(raw) {
   return map[t];
 }
 
+export function classifyZhaopinCareerStatus(raw) {
+  const label = String(raw ?? '').trim();
+  if (!label) return { group: null, groupValue: null, cardStatuses: [] };
+  const found = ZHAOPIN_CAREER_STATUS_GROUPS.find((g) => g.cardStatuses.includes(label));
+  if (!found) return { group: null, groupValue: null, cardStatuses: [] };
+  return {
+    group: found.label,
+    groupValue: found.value,
+    cardStatuses: [...found.cardStatuses],
+  };
+}
+
+export function describeZhaopinStatusScope(states) {
+  return (states || []).map((state) => {
+    const label = typeof state === 'string' ? state : state?.label;
+    const found = ZHAOPIN_CAREER_STATUS_GROUPS.find((g) => g.label === label);
+    if (!found) return null;
+    return { label: found.label, value: found.value, cardStatuses: [...found.cardStatuses] };
+  }).filter(Boolean);
+}
+
 export function normalizeZhaopinStatusState(raw) {
   const tokens = splitTokens(raw);
   if (!tokens.length || tokens.some((t) => t === '不限')) return [];
@@ -399,7 +449,7 @@ export function normalizeZhaopinStatusState(raw) {
     const item = map.get(t);
     if (!item) {
       throw new Error(
-        `智联搜索 --status 取值无效：“${t}”。可选：${ZHAOPIN_STATUS_OPTIONS.map((o) => o.label).join('|')}（可逗号分隔，最多 3 项）`,
+        `智联搜索 --status 取值无效：“${t}”。可选：${ZHAOPIN_STATUS_OPTIONS.map((o) => o.label).join('|')}（可逗号分隔，最多 3 项）。平台按 4 组筛选：在职-正在找工作 包含 在职/在校，离职-正在找工作 包含 离职/离校，其余两组同样包含 在校 变体；卡片 careerStatus 保留原始文案。`,
       );
     }
     if (!seen.has(item.value)) {

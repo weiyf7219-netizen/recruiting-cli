@@ -16,6 +16,8 @@ import {
   normalizeZhaopinSalaryState,
   normalizeZhaopinSortState,
   normalizeZhaopinStatusState,
+  classifyZhaopinCareerStatus,
+  describeZhaopinStatusScope,
   resolveIndustryTree,
   resolveJobTypeTree,
   resolveLanguageSkills,
@@ -93,6 +95,10 @@ test('zhaopin 经验/年龄状态：预设、自定义与开放区间', () => {
   assert.deepEqual(buildAgeState({ mode: 'custom', value: '25,30' }), [
     { label: '25岁', value: '25' }, { label: '30岁', value: '30' },
   ]);
+  assert.deepEqual(buildAgeState({ mode: 'preset', value: '20-25' }), [
+    { label: '20岁', value: '20' }, { label: '25岁', value: '25' },
+  ]);
+  assert.deepEqual(buildAgeState({ mode: 'preset', value: '40以上' }), [{ label: '40岁', value: '40' }]);
 });
 
 test('zhaopin 薪资：平台离散档位映射与校验', () => {
@@ -114,6 +120,20 @@ test('zhaopin 其他筛选归一化', () => {
   assert.deepEqual(normalizeZhaopinStatusState('在职-正在找工作,在职-看看机会'), [
     { label: '在职-正在找工作', value: '1' },
     { label: '在职-看看机会', value: '4' },
+  ]);
+  assert.deepEqual(classifyZhaopinCareerStatus('在校-正在找工作'), {
+    group: '在职-正在找工作',
+    groupValue: '1',
+    cardStatuses: ['在职-正在找工作', '在校-正在找工作'],
+  });
+  assert.equal(classifyZhaopinCareerStatus('离校-正在找工作').group, '离职-正在找工作');
+  assert.equal(classifyZhaopinCareerStatus('在校-暂不找工作').groupValue, '3');
+  assert.deepEqual(describeZhaopinStatusScope([{ label: '在职-正在找工作', value: '1' }]), [
+    {
+      label: '在职-正在找工作',
+      value: '1',
+      cardStatuses: ['在职-正在找工作', '在校-正在找工作'],
+    },
   ]);
   assert.equal(normalizeZhaopinSortState('活跃优先').value, 'TIME');
   assert.equal(normalizeZhaopinSortState('relevance').key, 'relevance');
