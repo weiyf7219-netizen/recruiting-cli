@@ -18,6 +18,8 @@ import { resolvePort } from '../src/core/state.mjs';
 import * as inbox from '../src/commands/inbox.mjs';
 import { attachChat, attachDetail, humanAttach, humanAttachDetail } from '../src/commands/attach.mjs';
 import { resumePdf, humanResume } from '../src/commands/resume.mjs';
+import { printResume, humanPrintResume } from '../src/commands/print-resume.mjs';
+import { detailAction, humanDetailAction } from '../src/commands/detail-action.mjs';
 import { invite, humanInvite } from '../src/commands/invite.mjs';
 import { search } from '../src/commands/search.mjs';
 import { openChat } from '../src/core/cdp.mjs';
@@ -94,6 +96,36 @@ async function main() {
     return d.ok ? 0 : 3;
   }
 
+  if (key === 'print-resume') {
+    const port = resolvePort(flags.port);
+    const args = {
+      out: typeof flags.out === 'string' ? flags.out : null,
+      resumeId: typeof flags['resume-id'] === 'string' ? flags['resume-id'] : null,
+      jobId: typeof flags['job-id'] === 'string' ? flags['job-id'] : null,
+      name: typeof flags.name === 'string' ? flags.name : null,
+      waitMs: flags['wait-ms'],
+    };
+    const d = await printResume(args, { port });
+    print(d, flags, humanPrintResume);
+    return 0;
+  }
+
+  if (key === 'detail-action') {
+    const port = resolvePort(flags.port);
+    const args = {
+      out: typeof flags.out === 'string' ? flags.out : null,
+      resumeId: typeof flags['resume-id'] === 'string' ? flags['resume-id'] : null,
+      jobId: typeof flags['job-id'] === 'string' ? flags['job-id'] : null,
+      name: typeof flags.name === 'string' ? flags.name : null,
+      greet: flags.greet === true,
+      confirm: flags.confirm === true,
+      close: flags.close === true,
+    };
+    const d = await detailAction(args, { port });
+    print(d, flags, humanDetailAction);
+    return d.ok === false ? 1 : 0;
+  }
+
   if (key === 'attach-chat' || key === 'attach-detail' || key === 'resume' || key === 'invite') {
     const port = resolvePort(flags.port);
     const ctx = await openChat(port);
@@ -101,6 +133,7 @@ async function main() {
       const args = {
         out: typeof flags.out === 'string' ? flags.out : null,
         name: typeof flags.name === 'string' ? flags.name : null,
+        cid: typeof flags.cid === 'string' ? flags.cid : null,
         confirm: flags.confirm === true,
         force: flags.force === true,
         waitMs: flags['wait-ms'],
@@ -130,7 +163,7 @@ async function main() {
 
   if (NOT_READY[key]) fail(`${key} 尚未实现（${NOT_READY[key]}）`, 2);
 
-  fail(`未知命令：${key}\n可用：search / inbox count|next|status|list|open / attach-chat / attach-detail / resume / invite / capabilities`, 2);
+  fail(`未知命令：${key}\n可用：search / detail-action / print-resume / inbox count|next|status|list|open / attach-chat / attach-detail / resume / invite / capabilities`, 2);
 }
 
 main().then(

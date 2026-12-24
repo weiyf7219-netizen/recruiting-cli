@@ -102,32 +102,22 @@ export async function browserSend(port, method, params = {}) {
 }
 
 export async function ensureChatPage(port) {
-  let blank = null;
-  for (let i = 0; i < 24; i++) {
-    const pages = (await listTargets(port)).filter((t) => t.type === 'page');
-    const found = pages.find((t) => (t.url || '').includes('/Revision/chat'));
+  const findChat = async () => (await listTargets(port))
+    .find((t) => t.type === 'page' && (t.url || '').includes('/Revision/chat'));
+  const existing = await findChat();
+  if (existing) return existing;
+
+  // 找不到聊天页时新建独立标签页，不挪用职位管理/搜索标签页。
+  let createdTargetId = null;
+  for (let i = 0; i < 50; i++) {
+    if (!createdTargetId && i % 10 === 0) {
+      try {
+        const res = await browserSend(port, 'Target.createTarget', { url: CHAT_URL });
+        createdTargetId = res && res.targetId ? res.targetId : null;
+      } catch {}
+    }
+    const found = await findChat();
     if (found) return found;
-    blank = blank || pages.find((t) => (t.url || '') === 'about:blank'
-      || (t.url || '').includes('/Revision/navigate')
-      || ((t.url || '').includes('ehire.51job.com') && !(t.url || '').includes('/Revision/')));
-    if (blank) {
-      for (let k = 0; k < 3; k++) {
-        try {
-          const ctx = await connect(blank);
-          await ctx.send('Page.navigate', { url: CHAT_URL }, 10000);
-          ctx.ws.close();
-          break;
-        } catch {
-          await sleep(800);
-        }
-      }
-      await sleep(2500);
-      const back = (await listTargets(port)).find((t) => (t.url || '').includes('/Revision/chat'));
-      if (back) return back;
-    }
-    if (i === 0 || i % 6 === 0) {
-      try { await browserSend(port, 'Target.createTarget', { url: CHAT_URL }); } catch {}
-    }
     await sleep(600);
   }
   return null;

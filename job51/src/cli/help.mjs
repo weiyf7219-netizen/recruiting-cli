@@ -28,10 +28,23 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
                          --unread 只看未读聊天行；--max-rows N 限制行数；只读，不打开、不标已读
   inbox open --name X    指定姓名打开（--cid 消歧；可在全部会话中打开，含已读；--dry-run 只看不点）
 
+寻源详情页闭环（不跳聊天页）
+  detail-action --resume-id <ID> [--job-id <岗位ID>] [--name <姓名片段>] [--greet] [--out <path.pdf>]
+                [--confirm] [--close]
+                         在 51job 搜索详情页内完成「打招呼 + 导出 PDF」；默认复用匹配详情页，
+                         否则开临时详情页（结束后关闭）；不调用 openChat、不切聊天页。
+                         --greet 默认 dry-run，必须 --confirm 才点击详情页「立即Hi聊」；
+                         以按钮离开「立即Hi聊」变为「继续聊」/ ischat=1 为成功，未确认停止。
+                         --out 在打招呼确认成功后用 Page.printToPDF 导出（同三点菜单「打印」）。
+
 取件
+  print-resume --out <path.pdf> [--resume-id <ID>] [--name <姓名片段>]
+                         从 51job 搜索详情页导出 PDF（同页面三点菜单「打印」/打印到本地）；
+                         当前已在匹配的 resume/detail 页则直接复用，否则开临时标签页导出后关闭；
+                         不调用 openChat、不跳聊天页；寻源优先使用 detail-action
   attach-chat            下载沟通页附件简历（--out）
   attach-detail          下载详情页附件（--out）
-  resume                 在线简历导出 PDF（--out）
+  resume                 在线简历导出 PDF（--out，需先打开会话；--cid 可自动打开会话）
 
 出站
   invite                 单人邀投递，默认 dry-run（--confirm 才执行）

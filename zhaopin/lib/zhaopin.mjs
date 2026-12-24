@@ -107,6 +107,9 @@ function parseArgs(argv) {
     else if (a === '--envelope') args.envelope = true;
     else if (a === '--confirm') args.confirm = true;
     else if (a === '--dry-run') args.dryRun = true;
+    else if (a === '--greet') args.greet = true;
+    else if (a === '--save-resume') args.saveResume = true;
+    else if (a === '--close') args.close = true;
     else if (a === '--all') args.all = true;
     else if (a === '--unread') args.unread = true;
     else if (a === '--exclude-weakening') args.excludeWeakening = true;
@@ -1110,21 +1113,43 @@ async function pageOpenDetail(index) {
   const cardText = norm(el.innerText);
   const name = (cardText.match(/^([^\s]{2,12})/) || [])[1] || '';
 
-  const drawerText = () => {
-    const sels = [
-      '[class*="resume-detail"]', '[class*="resumeDetail"]', '[class*="resume-drawer"]',
-      '.km-drawer', '[class*="drawer"]', '.km-modal',
-      '[class*="talent-detail"]', '[class*="detail-panel"]', '.im-resume-detail',
-    ];
+  const panelSelectors = [
+    '[class*="resume-detail"]', '[class*="resumeDetail"]', '[class*="resume-drawer"]',
+    '.km-drawer', '[class*="drawer"]', '.km-modal',
+    '[class*="talent-detail"]', '[class*="detail-panel"]', '.im-resume-detail',
+  ];
+  const panelEl = () => {
     const cands = [];
-    for (const s of sels) for (const e of document.querySelectorAll(s)) if (vis(e)) cands.push(e);
-    const texts = cands.map((e) => e.innerText || '').sort((a, b) => b.length - a.length);
-    return norm(texts[0] || '');
+    for (const s of panelSelectors) for (const e of document.querySelectorAll(s)) if (vis(e)) cands.push(e);
+    cands.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length);
+    return cands[0] || null;
+  };
+  const drawerText = () => norm(panelEl()?.innerText || '');
+  const closeBtnOf = (p) => {
+    if (!p) return null;
+    return p.querySelector('.km-modal__close-btn, .el-dialog__close, .el-drawer__close-btn, [class*="close-btn"], [class*="closeBtn"]')
+      || [...p.querySelectorAll('button,[role="button"],span,i,a')].find((b) => {
+        const t = norm(b.innerText);
+        return /^(×|✕|关闭)$/.test(t) || /close/i.test(String(b.className || ''));
+      });
+  };
+  const closePanel = () => {
+    const b = closeBtnOf(panelEl());
+    if (!b) return false;
+    try { b.click(); return true; } catch { return false; }
   };
 
   el.scrollIntoView({ block: 'center' });
   await sleep(300);
-  const before = drawerText();
+  let before = drawerText();
+  if (before.length > 200 && name && before.includes(name) && /工作经历|教育经历|求职期望|个人优势/.test(before)) {
+    return { found: true, opened: true, via: 'existing', name, text: before.slice(0, 6000) };
+  }
+  if (before) {
+    closePanel();
+    await sleep(400);
+    before = drawerText();
+  }
 
   const nameEl = el.querySelector('[class*="basic-info__name"], [class*="name-inner"], [class*="name"]');
   const avatar = el.querySelector('img');
@@ -1157,6 +1182,108 @@ async function pageOpenDetail(index) {
   }
   const t = drawerText();
   return { found: true, opened: t.length > 200, via: null, name, text: t.slice(0, 6000), tried };
+}
+
+/** 搜索详情弹层：点「打招呼」并等待页面信号。 */
+async function pageDetailGreet() {
+  const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const vis = (e) => e && e.offsetParent !== null;
+  const panelSelectors = [
+    '[class*="resume-detail"]', '[class*="resumeDetail"]', '[class*="resume-drawer"]',
+    '.km-drawer', '[class*="drawer"]', '.km-modal',
+    '[class*="talent-detail"]', '[class*="detail-panel"]', '.im-resume-detail',
+  ];
+  const panel = () => {
+    const cands = [];
+    for (const s of panelSelectors) for (const e of document.querySelectorAll(s)) if (vis(e)) cands.push(e);
+    cands.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length);
+    return cands[0] || null;
+  };
+  const p = panel();
+  if (!p) return { found: false, clicked: false, reason: '详情弹层未打开' };
+  const textBefore = norm(p.innerText);
+  const bodyBefore = norm(document.body.innerText);
+  const isGreetLabel = (s) => /^(打招呼|立即聊|立即沟通)$/.test(s);
+  const els = [...p.querySelectorAll('button,a,[role="button"],.operate-btn-item,[class*="btn"],div,span')]
+    .filter((e) => vis(e) && isGreetLabel(norm(e.innerText)) && e.closest('button,a,[role="button"],.operate-btn-item,[class*="btn"]'));
+  if (!els.length) {
+    const alreadyConnected = /继续聊天|继续沟通|可以聊聊|沟通中/.test(textBefore);
+    return { found: true, clicked: false, verified: false, alreadyConnected, reason: alreadyConnected ? '详情显示已沟通' : '详情弹层里没有「打招呼」按钮', text: textBefore.slice(0, 300) };
+  }
+  const labelEl = els[els.length - 1];
+  const target = labelEl.closest('button,a,[role="button"],.operate-btn-item,[class*="btn"]') || labelEl;
+  const fire = (node) => {
+    const win = node.ownerDocument.defaultView;
+    const ev = (t, C) => {
+      try { node.dispatchEvent(new C(t, { bubbles: true, cancelable: true, view: win, button: 0 })); } catch {}
+    };
+    if (typeof win.PointerEvent === 'function') { ev('pointerdown', win.PointerEvent); ev('pointerup', win.PointerEvent); }
+    ev('mousedown', win.MouseEvent);
+    ev('mouseup', win.MouseEvent);
+    node.click();
+  };
+  fire(target);
+  const successRe = /继续聊天|继续沟通|可以聊聊|沟通中|已发送|打招呼成功|消息已发送|等待对方回复/;
+  for (let i = 0; i < 12; i += 1) {
+    await sleep(400);
+    const cur = panel();
+    const t = norm(cur?.innerText || '');
+    const bodyNow = norm(document.body.innerText);
+    const newToast = /(打招呼成功|消息已发送|已发送)/.test(bodyNow) && !/(打招呼成功|消息已发送|已发送)/.test(bodyBefore);
+    if (successRe.test(t) || newToast) {
+      return { found: true, clicked: true, verified: true, buttonBefore: norm(labelEl.innerText), text: t.slice(0, 300) };
+    }
+  }
+  const curText = norm(panel()?.innerText || '');
+  return { found: true, clicked: true, verified: false, buttonBefore: norm(labelEl.innerText), text: curText.slice(0, 300) };
+}
+
+/** 搜索详情弹层：点「存至本地」。 */
+async function pageDetailClickSave() {
+  if (document.querySelector('.save-resume')) return { found: true, clicked: true, alreadyOpen: true };
+  const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const vis = (e) => e && e.offsetParent !== null;
+  const panelSelectors = [
+    '[class*="resume-detail"]', '[class*="resumeDetail"]', '[class*="resume-drawer"]',
+    '.km-drawer', '[class*="drawer"]', '.km-modal',
+    '[class*="talent-detail"]', '[class*="detail-panel"]', '.im-resume-detail',
+  ];
+  const cands = [];
+  for (const s of panelSelectors) for (const e of document.querySelectorAll(s)) if (vis(e)) cands.push(e);
+  cands.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length);
+  const p = cands[0] || null;
+  if (!p) return { found: false, clicked: false, reason: '详情弹层未打开' };
+  const els = [...p.querySelectorAll('.operate-btn-item,button,a,[role="button"],[class*="btn"],div,span')]
+    .filter((e) => vis(e) && norm(e.innerText) === '存至本地' && e.closest('.operate-btn-item,button,a,[role="button"],[class*="btn"]'));
+  if (!els.length) return { found: true, clicked: false, reason: '详情弹层里没有「存至本地」' };
+  const labelEl = els[els.length - 1];
+  const target = labelEl.closest('.operate-btn-item,button,a,[role="button"],[class*="btn"]') || labelEl;
+  target.click();
+  return { found: true, clicked: true };
+}
+
+/** 关闭当前可见的简历详情弹层。 */
+async function pageCloseDetail() {
+  const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const vis = (e) => e && e.offsetParent !== null;
+  const panelSelectors = [
+    '[class*="resume-detail"]', '[class*="resumeDetail"]', '[class*="resume-drawer"]',
+    '.km-drawer', '[class*="drawer"]', '.km-modal',
+    '[class*="talent-detail"]', '[class*="detail-panel"]', '.im-resume-detail',
+  ];
+  const cands = [];
+  for (const s of panelSelectors) for (const e of document.querySelectorAll(s)) if (vis(e)) cands.push(e);
+  cands.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length);
+  const p = cands[0] || null;
+  if (!p) return { closed: false, reason: '当前没有打开的详情弹层' };
+  const btn = p.querySelector('.km-modal__close-btn, .el-dialog__close, .el-drawer__close-btn, [class*="close-btn"], [class*="closeBtn"]')
+    || [...p.querySelectorAll('button,[role="button"],span,i,a')].find((b) => {
+      const t = norm(b.innerText);
+      return /^(×|✕|关闭)$/.test(t) || /close/i.test(String(b.className || ''));
+    });
+  if (!btn) return { closed: false, reason: '详情弹层里没有关闭按钮' };
+  try { btn.click(); return { closed: true }; } catch (e) { return { closed: false, reason: String((e && e.message) || e) }; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1207,15 +1334,18 @@ function printHelp() {
   node zhaopin.mjs im open --name <姓名> | --index N [--dry-run] [--json|--envelope]
                                          指定会话打开（同名用 --index 消歧；打开即已读）
   node zhaopin.mjs resume --out <path.pdf> [--name 姓名 | --index N]
-                                         下载会话里的在线简历 PDF（平台「存至本地」）
+                                         下载会话里的在线简历 PDF（弹层内先点电话旁「查看详情」，再「存至本地」）
   node zhaopin.mjs text [--out f]        导出当前页可见文字（含 iframe）
   node zhaopin.mjs shot [--out f]        截图当前页
   node zhaopin.mjs greet --index N --name <姓名片段> [--confirm]
                                          对第 N 张卡点「立即聊」；默认 dry-run
   node zhaopin.mjs click --index N [--confirm]
                                          打开第 N 张卡的简历详情并回读详情文本（默认 dry-run，--confirm 才点）
-  node zhaopin.mjs detail --index N [--confirm] [--out f]
-                                         同 click，显式别名
+  node zhaopin.mjs detail --index N [--confirm] [--out f] [--name 姓名片段] [--greet] [--save-resume] [--close]
+                                         打开第 N 张卡的搜索详情弹层并回读详情文本；
+                                         带 --confirm 后加 --greet 可在详情里点「打招呼」；
+                                         加 --save-resume --out <path.pdf> 可在详情里点「存至本地」下载 PDF（不跳聊天页）；
+                                         --close 完成后关闭详情弹层；写动作必须带 --name 核对身份
   node zhaopin.mjs eval --expr "<js>" --confirm
                                          只读调试；确认表达式只读后加 --confirm
   node zhaopin.mjs stop                  关闭本工具启动的浏览器
@@ -2537,37 +2667,81 @@ async function cmdDetail(args) {
   if (!Number.isInteger(args.index) || args.index < 0) {
     throw new Error('必须提供 --index <序号>（来自同一次 scan 的 # 列）');
   }
+  const writeActions = Boolean(args.greet || args.saveResume);
   if (!args.confirm) {
-    console.log(JSON.stringify({ dryRun: true, index: args.index, next: '核对后加 --confirm 才会打开详情' }, null, 2));
+    console.log(JSON.stringify({
+      dryRun: true,
+      index: args.index,
+      name: args.name || null,
+      greet: Boolean(args.greet),
+      saveResume: Boolean(args.saveResume),
+      resumeOut: args.saveResume ? (args.out || null) : null,
+      next: `核对姓名后加 --confirm 才会打开详情${writeActions ? '并执行选定动作' : ''}`,
+    }, null, 2));
     return;
   }
+  if (writeActions && !args.name) {
+    throw new Error('带 --greet 或 --save-resume 时必须提供 --name <姓名片段> 核对身份');
+  }
+  if (args.saveResume && !args.out) {
+    throw new Error('--save-resume 必须同时提供 --out <path.pdf>');
+  }
   const { cdp } = await connectCurrent(args);
+  let summary = null;
   try {
     const r = await evaluate(cdp, `(${pageOpenDetail.toString()})(${args.index})`, { timeout: 90000 });
     if (!r?.found) throw new Error(r?.reason || '无法定位卡片');
-    if (args.name && r.name && !r.name.includes(args.name)) {
-      throw new Error(`身份不匹配：第 ${args.index} 张卡是「${r.name}」，不是「${args.name}」。已停止。`);
+    if (args.name && (!r.name || !r.name.includes(args.name))) {
+      throw new Error(`身份不匹配：第 ${args.index} 张卡是「${r.name || '未识别到姓名'}」，不是「${args.name}」。已停止。`);
     }
-    if (args.out) {
+    if (args.out && !args.saveResume) {
       fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
       fs.writeFileSync(args.out, JSON.stringify(r, null, 2));
     }
-    console.log(
-      JSON.stringify(
-        {
-          index: args.index,
-          name: r.name,
-          opened: r.opened,
-          via: r.via,
-          tried: r.tried || null,
-          chars: (r.text || '').length,
-          out: args.out || null,
-          text: (r.text || '').slice(0, 1500),
-        },
-        null,
-        2,
-      ),
-    );
+    summary = {
+      index: args.index,
+      name: r.name,
+      opened: r.opened,
+      via: r.via,
+      tried: r.tried || null,
+      chars: (r.text || '').length,
+      out: args.saveResume ? null : (args.out || null),
+      text: (r.text || '').slice(0, 1500),
+    };
+
+    if (args.greet) {
+      const g = await evaluate(cdp, `(${pageDetailGreet.toString()})()`, { timeout: 30000 });
+      summary.greet = g;
+      if (!g?.clicked) {
+        throw new Error(`打招呼未执行：${g?.reason || (g?.alreadyConnected ? '详情显示已沟通' : '未找到「打招呼」按钮')}`);
+      }
+      if (!g.verified) {
+        throw new Error(`已点击「打招呼」但页面未出现成功信号，记为未确认，不重复点击。after=${g.text || ''}`);
+      }
+    }
+
+    if (args.saveResume) {
+      const clickSave = await evaluate(cdp, `(${pageDetailClickSave.toString()})()`, { timeout: 15000 });
+      if (!clickSave?.found) throw new Error(clickSave?.reason || '详情弹层未打开');
+      if (!clickSave.clicked) throw new Error(clickSave.reason || '详情弹层里没有「存至本地」');
+      const saved = await saveResumeModalToFile(cdp, {
+        out: args.out,
+        name: r.name || args.name || '',
+        timeout: args.timeout,
+      });
+      summary.resume = saved;
+    }
+
+    if (args.close) {
+      summary.close = await evaluate(cdp, `(${pageCloseDetail.toString()})()`, { timeout: 10000 });
+    }
+
+    console.log(JSON.stringify(summary, null, 2));
+  } catch (e) {
+    if (summary) {
+      console.log(JSON.stringify({ ...summary, ok: false, error: String((e && e.message) || e) }, null, 2));
+    }
+    throw e;
   } finally {
     cdp.close();
   }
@@ -3430,6 +3604,89 @@ async function waitOk(cdp, expr, tries = 25, step = 400) {
   return false;
 }
 
+/** 在已打开的简历弹层/详情里点「存至本地」。 */
+async function clickSaveLocalInModal(cdp) {
+  const saved = await evaluate(cdp, `(() => {
+    const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const el = [...document.querySelectorAll('.operate-btn-item')].find((e) => n(e.innerText) === '存至本地')
+      || [...document.querySelectorAll('button,[role="button"]')].find((e) => n(e.innerText) === '存至本地');
+    if (!el) return false;
+    el.click();
+    return true;
+  })()`, 10000);
+  if (!saved) throw new Error('弹层里没有「存至本地」');
+}
+
+/** 「存至本地」弹窗：选 PDF → 保存 → 等下载落盘 → 校验并复制到 --out。 */
+async function saveResumeModalToFile(cdp, { out, name, timeout }) {
+  if (!(await waitOk(cdp, `!!document.querySelector('.save-resume')`))) {
+    const pay = await evaluate(cdp, `(() => /购买|充值|点数|余额不足|订单/.test(document.body.innerText || ''))()`, 5000);
+    throw new Error(pay ? '平台提示付费/点数，未下载' : '「保存到本地」弹窗没出现');
+  }
+
+  // 默认就是 pdf；若当前选的是 word，切回 pdf
+  await evaluate(cdp, `(() => {
+    const box = document.querySelector('.save-resume');
+    if (!box) return;
+    const items = [...box.querySelectorAll('.file-item')];
+    const pdf = items.find((e) => (e.innerText || '').toLowerCase().includes('pdf'));
+    if (pdf && !/is-selected/.test(pdf.className)) pdf.click();
+  })()`, 10000);
+
+  const before = new Set(fs.existsSync(DOWNLOADS) ? fs.readdirSync(DOWNLOADS) : []);
+  // 关掉“下载前询问保存位置”，否则文件停在原生对话框里不会落盘
+  try { await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DOWNLOADS }); } catch {}
+  let savePos = null;
+  for (let i = 0; i < 20 && !savePos; i += 1) {
+    savePos = await evaluate(cdp, `(() => {
+      const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+      const box = document.querySelector('.save-resume');
+      if (!box) return null;
+      const el = [...box.querySelectorAll('button')].find((b) => n(b.innerText) === '保存')
+        || [...box.querySelectorAll('*')].find((e) => e.children.length === 0 && n(e.innerText) === '保存');
+      if (!el) return null;
+      const r = (el.tagName === 'BUTTON' ? el : (el.closest('button') || el.parentElement || el)).getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`, 10000);
+    if (!savePos) await sleep(300);
+  }
+  if (!savePos) throw new Error('「保存到本地」里没有「保存」');
+  await clickXY(cdp, savePos.x, savePos.y);
+
+  const startAt = Date.now();
+  let picked = null;
+  while (Date.now() - startAt < (Number(timeout) || 60000)) {
+    await sleep(1200);
+    const now = fs.existsSync(DOWNLOADS) ? fs.readdirSync(DOWNLOADS) : [];
+    const fresh = now.filter((f) => !before.has(f) && !f.endsWith('.crdownload') && !f.endsWith('.tmp'))
+      .map((f) => {
+        try { return { f, t: fs.statSync(path.join(DOWNLOADS, f)).mtimeMs }; } catch { return null; }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.t - a.t);
+    if (!fresh.length) continue;
+    const cand = fresh.find((x) => (name && x.f.includes(name)) || /智联简历/.test(x.f)) || fresh[0];
+    const p = path.join(DOWNLOADS, cand.f);
+    let s1 = 0;
+    try { s1 = fs.statSync(p).size; } catch { continue; }
+    await sleep(1200);
+    let s2 = 0;
+    try { s2 = fs.statSync(p).size; } catch { continue; }
+    if (s1 === s2 && s1 > 20000) { picked = { file: p, name: cand.f, bytes: s2 }; break; }
+  }
+  if (!picked) throw new Error('等待下载超时（可加大 --timeout）');
+
+  const head = fs.readFileSync(picked.file).subarray(0, 5).toString('latin1');
+  if (head !== '%PDF-') throw new Error(`下载的不是 PDF（头部：${JSON.stringify(head)}）`);
+
+  fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+  fs.copyFileSync(picked.file, out);
+  console.log(`已保存简历：${out}（${Math.round(picked.bytes / 1024)} KB）`);
+  console.log(`来源：${picked.file}（可自行清理）`);
+  return { ok: true, name, file: out, bytes: picked.bytes, source: picked.file };
+}
+
 async function cmdResume(args) {
   if (!args.out) throw new Error('用法: zhaopin resume --out <path.pdf> [--name 姓名 | --index N]');
   const { cdp } = await connectCurrent(args);
@@ -3472,72 +3729,25 @@ async function cmdResume(args) {
       return el ? n(el.innerText) : '';
     })()`, 10000);
 
-    const saved = await evaluate(cdp, `(() => {
+    // 收件投递候选人：先点电话旁「查看详情」(.resume-button.get-phone) 再下载（投递场景不耗点数）；无该按钮则跳过
+    if (await evaluate(cdp, `(() => {
       const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
-      const el = [...document.querySelectorAll('.operate-btn-item')].find((e) => n(e.innerText) === '存至本地');
-      if (!el) return false;
-      el.click();
+      const box = document.querySelector('.new-shortcut-resume__modal .resume-button.get-phone');
+      const btn = box && (box.querySelector('button') || box);
+      if (!btn || n(btn.innerText) !== '查看详情') return false;
+      btn.click();
       return true;
-    })()`, 10000);
-    if (!saved) throw new Error('弹层里没有「存至本地」');
-
-    if (!(await waitOk(cdp, `!!document.querySelector('.save-resume')`))) {
-      const pay = await evaluate(cdp, `(() => /购买|充值|点数|余额不足|订单/.test(document.body.innerText || ''))()`, 5000);
-      throw new Error(pay ? '平台提示付费/点数，未下载' : '「保存到本地」弹窗没出现');
+    })()`, 10000)) {
+      await waitOk(cdp, `(() => {
+        const box = document.querySelector('.new-shortcut-resume__modal .resume-button.get-phone');
+        if (!box) return true;
+        return (box.innerText || '').replace(/\\s+/g, ' ').trim() !== '查看详情';
+      })()`, 25, 400);
     }
 
-    // 默认就是 pdf；若当前选的是 word，切回 pdf
-    await evaluate(cdp, `(() => {
-      const box = document.querySelector('.save-resume');
-      if (!box) return;
-      const items = [...box.querySelectorAll('.file-item')];
-      const pdf = items.find((e) => (e.innerText || '').toLowerCase().includes('pdf'));
-      if (pdf && !/is-selected/.test(pdf.className)) pdf.click();
-    })()`, 10000);
-
-    const before = new Set(fs.existsSync(DOWNLOADS) ? fs.readdirSync(DOWNLOADS) : []);
-    // 关掉“下载前询问保存位置”，否则文件停在原生对话框里不会落盘
-    try { await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DOWNLOADS }); } catch {}
-    const savePos = await evaluate(cdp, `(() => {
-      const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
-      const box = document.querySelector('.save-resume');
-      if (!box) return null;
-      const el = [...box.querySelectorAll('button')].find((b) => n(b.innerText) === '保存')
-        || [...box.querySelectorAll('*')].find((e) => e.children.length === 0 && n(e.innerText) === '保存');
-      if (!el) return null;
-      const r = (el.tagName === 'BUTTON' ? el : (el.closest('button') || el.parentElement || el)).getBoundingClientRect();
-      if (!r.width || !r.height) return null;
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-    })()`, 10000);
-    if (!savePos) throw new Error('「保存到本地」里没有「保存」');
-    await clickXY(cdp, savePos.x, savePos.y);
-
-    const startAt = Date.now();
-    let picked = null;
-    while (Date.now() - startAt < (Number(args.timeout) || 60000)) {
-      await sleep(1200);
-      const now = fs.existsSync(DOWNLOADS) ? fs.readdirSync(DOWNLOADS) : [];
-      const fresh = now.filter((f) => !before.has(f) && !f.endsWith('.crdownload'))
-        .map((f) => ({ f, t: fs.statSync(path.join(DOWNLOADS, f)).mtimeMs }))
-        .sort((a, b) => b.t - a.t);
-      if (!fresh.length) continue;
-      const cand = fresh.find((x) => (name && x.f.includes(name)) || /智联简历/.test(x.f)) || fresh[0];
-      const p = path.join(DOWNLOADS, cand.f);
-      const s1 = fs.statSync(p).size;
-      await sleep(1200);
-      const s2 = fs.statSync(p).size;
-      if (s1 === s2 && s1 > 20000) { picked = { file: p, name: cand.f, bytes: s2 }; break; }
-    }
-    if (!picked) throw new Error('等待下载超时（可加大 --timeout）');
-
-    const head = fs.readFileSync(picked.file).subarray(0, 5).toString('latin1');
-    if (head !== '%PDF-') throw new Error(`下载的不是 PDF（头部：${JSON.stringify(head)}）`);
-
-    fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
-    fs.copyFileSync(picked.file, args.out);
-    console.log(`已保存简历：${args.out}（${Math.round(picked.bytes / 1024)} KB）`);
-    console.log(`来源：${picked.file}（可自行清理）`);
-    return { ok: true, name, file: args.out, bytes: picked.bytes, source: picked.file };
+    await clickSaveLocalInModal(cdp);
+    const result = await saveResumeModalToFile(cdp, { out: args.out, name, timeout: args.timeout });
+    return result;
   } finally {
     cdp.close();
   }
@@ -3587,12 +3797,12 @@ function buildCapabilities() {
       },
       'im next': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },
       'im open': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },
-      resume: { write: false, browser: true, output: '--out', note: '可能消耗查看额度' },
+      resume: { write: false, browser: true, output: '--out', note: '弹层内先点电话旁「查看详情」再「存至本地」；收件投递候选人不耗点数' },
       text: { write: false, browser: true },
       shot: { write: false, browser: true },
       greet: { write: true, browser: true, note: '默认 dry-run；--confirm 才点击' },
       click: { write: true, browser: true, note: '默认 dry-run；--confirm 才点击' },
-      detail: { write: true, browser: true, note: 'click 的别名' },
+      detail: { write: true, browser: true, note: '打开搜索详情弹层并回读；--confirm 后可带 --greet 在详情内打招呼、--save-resume --out 在详情内「存至本地」下载 PDF（不跳聊天页）；写动作必须带 --name 核对身份' },
       eval: { write: true, browser: true, note: '必须 --confirm；只读表达式也需确认' },
       stop: { write: false, browser: true },
       version: { write: false, browser: false },

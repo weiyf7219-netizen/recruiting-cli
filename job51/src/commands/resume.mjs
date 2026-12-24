@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { clickAt } from '../lib/chat-dom.mjs';
+import { openRow } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,6 +26,11 @@ const headerText = (ctx) => ctx.ev(`(() => {
 
 export async function resumePdf(args, { ctx }) {
   if (!args.out) fail('需要 --out <path.pdf>', 2);
+
+  if (args.cid) {
+    const hit = await openRow(ctx, String(args.cid));
+    if (!hit.ok) fail(`打不开会话 ${args.cid}（${hit.reason}）`, 3);
+  }
 
   const header = await headerText(ctx);
   if (!header) fail('当前没有打开的会话。先跑 job51 inbox next', 2);

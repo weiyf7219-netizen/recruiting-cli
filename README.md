@@ -123,17 +123,20 @@ zhaopin scan --envelope | search ... --envelope | im status --envelope  # 统一
 #   --resume-language --job-hopping --other-chatted --hide-communicated --hide-viewed --recent-work-related --no-phone
 #   --job-kw --org-kw --school-kw --major-kw --sort --page --page-size --pages（详 zhaopin --help）
 zhaopin im list [--unread] [--exclude-weakening] [--limit N] [--offset N] [--max-scrolls N] --envelope  # 聊天列表只读采集（优先 dataSources，DOM 兜底），可 --offset 续采
-zhaopin greet --index N --name <片段> [--confirm]     # 写，默认 dry-run
+zhaopin greet --index N --name <片段> [--confirm]     # 写，默认 dry-run（旧单卡流程；寻源统一走 zhaopin detail）
 zhaopin click --index N [--confirm]                   # 写，默认 dry-run
+zhaopin detail --index N [--confirm] [--name <片段>] [--greet] [--save-resume] --out <path.pdf>  # 搜索详情内打招呼+存至本地（不跳聊天页）
 
 # 前程（job51）
 job51 preflight                                  # 端口 + 标签页
 job51 inbox count | status | next                # next 只挑未读聊天会话（角标 > 0）
 job51 inbox list [--unread] [--json]  # 全部会话行（全部职位+全部分类，含已读；--unread 只看未读），只读
 job51 inbox open --name <姓名> | --cid <会话ID>   # 点名打开（含已读；打开即已读）
+job51 detail-action --resume-id <ID> --job-id <岗位ID> --name <姓名片段> [--greet] [--out <path.pdf>] [--confirm]  # 搜索详情页内打招呼 + 导出 PDF（--greet 默认 dry-run，不跳聊天页）
+job51 print-resume --resume-id <ID> --out <path.pdf> [--name <姓名>]  # 搜索详情页只导出 PDF（同「打印到本地」，不跳聊天页）
 job51 attach-chat   --out <path.pdf>             # 会话卡片里的附件简历
 job51 attach-detail --out <path.pdf>             # 候选人详情面板里的附件
-job51 resume        --out <path.pdf>             # 在线简历导出
+job51 resume        --out <path.pdf> [--cid <会话ID>]  # 在线简历导出（收件用，需先打开会话）
 job51 invite --name <姓名> [--confirm] [--force] # 邀投递，默认 dry-run
 
 # 官方能力直接用 51job（本包不重复实现）

@@ -29,10 +29,11 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `im list [--unread] [--exclude-weakening] [--limit N] [--offset N] [--max-scrolls N] [--json|--envelope]` | 聊天页只读采集会话列表；优先读 virtual-list 的 `dataSources`，DOM 滚动兜底；默认 `limit=50`，用 `--offset`/`meta.nextOffset` 续采；`--exclude-weakening` 排除灰色历史未读并在边界停止；不打开会话 | 否 |
 | `im next [--dry-run] [--json|--envelope]` | 打开第一条未读会话，读正文 + 右侧简历 | **是**（打开即已读） |
 | `im open --name <姓名> \| --index N [--dry-run] [--json|--envelope]` | 指定会话打开（同名用 `--index` 消歧） | **是**（打开即已读） |
-| `resume --out <path.pdf> [--name X \| --index N]` | 下载会话里的在线简历 PDF（平台「存至本地」） | 否（可能耗点数） |
+| `resume --out <path.pdf> [--name X \| --index N]` | 下载会话里的在线简历 PDF（弹层内先点电话旁「查看详情」，再「存至本地」；收件投递候选人免费） | 否 |
 | `text` / `shot` | 导出可见文字 / 截图 | 否 |
 | `greet --index N --name <片段> [--confirm]` | 对第 N 张卡点「立即聊」 | **是**，默认 dry-run |
 | `click --index N [--confirm]` | 打开简历详情并回读 | **是**，默认 dry-run |
+| `detail --index N [--confirm] [--out f] [--name 片段] [--greet] [--save-resume] [--close]` | 打开搜索详情弹层并回读；`--confirm` 后可加 `--greet` 在详情内打招呼、`--save-resume --out <pdf>` 在详情内「存至本地」下载（不跳聊天页）；写动作必须带 `--name` | **是**，默认 dry-run |
 | `eval --expr <js> --confirm` | 页面内执行 JS（调试） | 可能 |
 | `stop` | 关闭浏览器 | 否 |
 | `version` / `capabilities` | 版本 / 静态能力清单（JSON，不连浏览器） | 否 |
