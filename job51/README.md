@@ -31,6 +31,7 @@ npm link                    # 之后可直接敲 job51
 | `attach-chat` | 下载会话里的附件简历（点预览组件「下载」） | 落盘 | 已实现 |
 | `attach-detail` | 从候选人详情面板取附件 | 落盘 | 已实现 |
 | `resume` | 在线简历导出 PDF（平台「保存到本地」，需先打开会话；可选 `--cid` 自动打开会话） | 落盘 | 已实现 |
+| `resume-text [--cid X] [--name X] [--max-chars N]` | 直接读取会话右侧「在线简历」DOM 文本（不导出、不落盘、不消耗导出额度；`--cid` 可自动打开会话；支持匿名标题匹配） | 只读 | 已实现 |
 | `detail-action --resume-id <id> --job-id <id> --name <片段> [--greet] [--out <pdf>] [--confirm] [--close]` | 在 51job 搜索详情页内完成打招呼 + PDF 导出：`--greet` 默认 dry-run，需 `--confirm` 才点击详情页「立即Hi聊」；以按钮变为「继续聊」/ ischat=1 为成功；成功后同一详情页用 CDP `Page.printToPDF` 导出；复用匹配详情页或开临时标签页，不调用 openChat、不跳聊天页 | 打招呼写 / 导出落盘 | 已实现 |
 | `print-resume --out <pdf> [--resume-id <id>] [--name <片段>]` | 从 51job 搜索详情页用 CDP `Page.printToPDF` 导出 PDF（同详情页三点菜单「打印」→ 打印到本地）；复用匹配详情页或开临时标签页，不跳聊天页（寻源优先用 `detail-action`） | 落盘 | 已实现 |
 | `invite` | 单人邀投递，默认 dry-run | **写** | 已实现 |

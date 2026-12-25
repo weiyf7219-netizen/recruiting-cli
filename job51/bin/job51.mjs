@@ -18,6 +18,7 @@ import { resolvePort } from '../src/core/state.mjs';
 import * as inbox from '../src/commands/inbox.mjs';
 import { attachChat, attachDetail, humanAttach, humanAttachDetail } from '../src/commands/attach.mjs';
 import { resumePdf, humanResume } from '../src/commands/resume.mjs';
+import { resumeText, humanResumeText } from '../src/commands/resume-text.mjs';
 import { printResume, humanPrintResume } from '../src/commands/print-resume.mjs';
 import { detailAction, humanDetailAction } from '../src/commands/detail-action.mjs';
 import { invite, humanInvite } from '../src/commands/invite.mjs';
@@ -108,6 +109,24 @@ async function main() {
     const d = await printResume(args, { port });
     print(d, flags, humanPrintResume);
     return 0;
+  }
+
+  if (key === 'resume-text') {
+    const port = resolvePort(flags.port);
+    const ctx = await openChat(port);
+    try {
+      const args = {
+        cid: typeof flags.cid === 'string' ? flags.cid : null,
+        name: typeof flags.name === 'string' ? flags.name : null,
+        maxChars: flags['max-chars'],
+        waitMs: flags['wait-ms'],
+      };
+      const d = await resumeText(args, { ctx });
+      print(d, flags, humanResumeText);
+      return d.ok ? 0 : 1;
+    } finally {
+      try { ctx.ws.close(); } catch {}
+    }
   }
 
   if (key === 'detail-action') {

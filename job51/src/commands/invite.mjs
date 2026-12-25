@@ -5,6 +5,7 @@
  * 成功标志：聊天里新增系统消息「已邀请对方投递<岗位>」；按钮不会消失，不能用按钮状态判断。
  */
 import { clickAt } from '../lib/chat-dom.mjs';
+import { headerMatchesName } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -16,7 +17,7 @@ export async function invite(args, { ctx }) {
     return [...document.querySelectorAll('${HEADER}')].filter(e => e.offsetParent !== null).map(e => norm(e.innerText)).join('|');
   })()`);
   if (!header) fail('当前没有打开的会话。先跑 job51 inbox next', 2);
-  if (args.name && !header.includes(args.name)) fail(`当前会话是「${header}」，不是 ${args.name}`, 1);
+  if (args.name && !headerMatchesName(header, args.name)) fail(`当前会话是「${header}」，不是 ${args.name}`, 1);
 
   const countInvites = () => ctx.ev(`(() => {
     const t = document.body.innerText || '';

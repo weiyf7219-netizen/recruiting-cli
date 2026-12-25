@@ -12,17 +12,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { clickAt } from '../lib/chat-dom.mjs';
-import { openRow } from '../lib/conversation.mjs';
+import { openRow, readPanel, closeResumePanel, headerMatchesName } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const HEADER = '.chat-new-header .im_userName, .chat-new-header .username-text';
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 
-const headerText = (ctx) => ctx.ev(`(() => {
-  const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
-  return [...document.querySelectorAll('${HEADER}')].filter(e => e.offsetParent !== null).map(e => norm(e.innerText)).join('|');
-})()`);
+const headerText = async (ctx) => (await readPanel(ctx)).header;
 
 export async function resumePdf(args, { ctx }) {
   if (!args.out) fail('需要 --out <path.pdf>', 2);
@@ -32,11 +28,13 @@ export async function resumePdf(args, { ctx }) {
     if (!hit.ok) fail(`打不开会话 ${args.cid}（${hit.reason}）`, 3);
   }
 
-  const header = await headerText(ctx);
+  const panel = await readPanel(ctx);
+  const header = panel.header;
   if (!header) fail('当前没有打开的会话。先跑 job51 inbox next', 2);
-  if (args.name && !header.includes(args.name)) fail(`当前会话是「${header}」，不是 ${args.name}`, 1);
+  const cidMatched = !!(args.cid && panel.selectedCid && panel.selectedCid === String(args.cid));
+  if (args.name && !headerMatchesName(header, args.name) && !cidMatched) fail(`当前会话是「${header}」，不是 ${args.name}`, 1);
 
-  const hasPanel = () => ctx.ev(`(() => !!document.querySelector('.con-ehire, .con'))()`);
+  const hasPanel = () => ctx.ev(`(() => !!document.querySelector('.con-ehire .resume, .con-ehire .baseinfo-container'))()`);
 
   if (!(await hasPanel())) {
     const pos = await ctx.ev(`(() => {
@@ -54,7 +52,7 @@ export async function resumePdf(args, { ctx }) {
   let saveRect = null;
   for (let attempt = 0; attempt < 3 && !saveRect; attempt++) {
     const box = await ctx.ev(`(() => {
-      const c = document.querySelector('.con-ehire') || document.querySelector('.con');
+      const c = document.querySelector('.con-ehire');
       if (!c) return null;
       const b = c.getBoundingClientRect();
       return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + 120) };
@@ -119,7 +117,8 @@ export async function resumePdf(args, { ctx }) {
       .map((f) => ({ f, t: fs.statSync(path.join(DOWNLOADS, f)).mtimeMs }))
       .sort((a, b) => b.t - a.t);
     if (!fresh.length) continue;
-    const cand = fresh.find((x) => x.f.includes(args.name || '')) || fresh[0];
+    const names = [args.name, ...String(header || '').split('|')].filter(Boolean);
+    const cand = fresh.find((x) => names.some((n) => x.f.includes(n))) || fresh[0];
     const p = path.join(DOWNLOADS, cand.f);
     const s1 = fs.statSync(p).size;
     await sleep(1500);
@@ -130,6 +129,7 @@ export async function resumePdf(args, { ctx }) {
 
   fs.mkdirSync(path.dirname(args.out), { recursive: true });
   fs.copyFileSync(picked.file, args.out);
+  try { await closeResumePanel(ctx); } catch {}
 
   return { ok: true, kind: 'online-resume', name: header, file: args.out, bytes: picked.bytes, sourceName: picked.name, source: picked.file };
 }

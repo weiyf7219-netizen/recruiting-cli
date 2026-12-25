@@ -65,7 +65,36 @@ export async function findRowCoords(ctx, cid) {
   return null;
 }
 
+/** 关闭右侧在线简历面板，避免残留面板遮挡点击或显示上一位候选人的内容 */
+export async function closeResumePanel(ctx) {
+  const pos = await ctx.ev(`(() => {
+    const el = [...document.querySelectorAll('.con-close')].filter(e => e.offsetParent !== null)[0];
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) };
+  })()`);
+  if (!pos) return false;
+  await clickAt(ctx, pos.x, pos.y);
+  await sleep(400);
+  return true;
+}
+
+/** 标题姓名匹配：支持平台匿名标题（如 柯先生 / 柯女士 对应 柯贤军） */
+export function headerMatchesName(header, name) {
+  if (!name) return true;
+  const target = String(name).trim();
+  if (!target) return true;
+  const segs = String(header || '').split('|').map((s) => s.trim()).filter(Boolean);
+  if (!segs.length) return false;
+  if (segs.some((s) => s === target || s.includes(target))) return true;
+  return segs.some((s) => {
+    const m = s.match(/^([\u4e00-\u9fa5])(?:先生|女士|小姐)$/);
+    return !!m && target.length >= 2 && target.startsWith(m[1]);
+  });
+}
+
 export async function openRow(ctx, cid) {
+  await closeResumePanel(ctx);
   const c = await findRowCoords(ctx, cid);
   if (!c) return { ok: false, reason: 'row_not_found' };
   await clickAt(ctx, c.x, c.y);
@@ -76,11 +105,14 @@ export async function openRow(ctx, cid) {
 export async function readPanel(ctx) {
   return await ctx.ev(`(() => {
     const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
-    const header = [...document.querySelectorAll('.chat-new-header .im_userName, .chat-new-header .username-text')]
-      .filter(e => e.offsetParent !== null).map(e => norm(e.innerText)).join('|');
+    const headers = [...new Set([...document.querySelectorAll('.chat-new-header .im_userName, .chat-new-header .username-text')]
+      .filter(e => e.offsetParent !== null).map(e => norm(e.innerText)).filter(Boolean))];
+    const header = headers.join('|');
+    const selected = document.querySelector('.list-item.selected[data-conversation-id]');
+    const selectedCid = selected ? (selected.getAttribute('data-conversation-id') || '') : '';
     const tabs = [...document.querySelectorAll('.el-tabs__item, [class*="resume-tab"]')]
       .filter(e => e.offsetParent !== null).map(e => norm(e.innerText));
     const body = document.querySelector('.chat-content, .im-chat-list, .message-list, .chat-new-content');
-    return { header, tabs, text: body ? body.innerText : '' };
+    return { header, selectedCid, tabs, text: body ? body.innerText : '' };
   })()`);
 }

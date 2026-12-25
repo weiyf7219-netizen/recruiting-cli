@@ -71,15 +71,19 @@ export function mapVueInboxItem(raw, now = new Date()) {
 
   const unread = Number(raw.unreadCount);
   const lastMessage = raw.lastMessage || null;
-  return {
+  const name = String(raw.cName || raw.nick || '');
+  const alias = String(raw.nick || '');
+  const row = {
     cid,
     kind,
-    name: String(raw.cName || raw.nick || ''),
+    name,
     job: String(raw.jobName || ''),
     badge: Number.isFinite(unread) && unread > 0 ? Math.trunc(unread) : 0,
     time: formatInboxTime(raw.msgTime, lastMessage && lastMessage.lastTime, now),
     snippet: formatInboxSnippet(lastMessage),
   };
+  if (alias && alias !== name) row.alias = alias;
+  return row;
 }
 
 /** 批量映射并按 cid 去重（保留页面顺序） */

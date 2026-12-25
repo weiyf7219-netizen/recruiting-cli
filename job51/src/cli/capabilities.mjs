@@ -25,6 +25,7 @@ export function buildCapabilities(version) {
       'detail-action': { write: true, browser: true, output: '--out', note: '在 51job 搜索详情页内完成打招呼 + PDF 导出：--greet 默认 dry-run，需 --confirm；以按钮变为「继续聊」/ischat=1 为成功；成功后同页 Page.printToPDF；不调用 openChat、不跳聊天页；未确认不导出、不自动重试' },
       'print-resume': { write: false, browser: true, output: '--out', note: '从 51job 搜索详情页 Page.printToPDF 导出（同「打印到本地」）；复用匹配详情页或开临时标签页；不跳聊天页、不需要先打开会话' },
       resume: { write: false, browser: true, output: '--out', note: '平台导出 PDF，需先打开会话；可能消耗查看额度' },
+      'resume-text': { write: false, browser: true, note: '直接读取会话右侧「在线简历」DOM 文本；不导出、不落盘、不消耗导出额度；--cid 可自动打开会话' },
       invite: { write: true, browser: true, note: '默认 dry-run；--confirm 才点击' },
       version: { write: false, browser: false },
       capabilities: { write: false, browser: false },

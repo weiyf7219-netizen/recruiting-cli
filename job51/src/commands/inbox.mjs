@@ -9,7 +9,7 @@
  */
 import { openChat } from '../core/cdp.mjs';
 import { readState, collectRows } from '../lib/chat-dom.mjs';
-import { openRow, readPanel } from '../lib/conversation.mjs';
+import { openRow, readPanel, headerMatchesName } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
 const MAX_CHARS = 1500;
@@ -69,6 +69,7 @@ export function selectListRows(rows, { unread = false } = {}) {
       cid: r.cid,
       kind: r.kind,
       name: r.name,
+      ...(r.alias ? { alias: r.alias } : {}),
       job: r.job,
       badge: r.badge,
       time: r.time,
@@ -103,8 +104,9 @@ export function resolveOpenTarget(rows, { name = null, cid = null } = {}) {
     return { ok: true, target: found };
   }
   if (!name) return { ok: false, error: 'args_invalid' };
-  const exact = chats.filter((r) => r.name === name);
-  const loose = exact.length ? exact : chats.filter((r) => (r.name || '').includes(name));
+  const namesOf = (r) => [r.name, r.alias].filter(Boolean).map(String);
+  const exact = chats.filter((r) => namesOf(r).includes(name));
+  const loose = exact.length ? exact : chats.filter((r) => namesOf(r).some((n) => n.includes(name) || name.includes(n)));
   if (!loose.length) {
     const names = [...new Set(chats.map((r) => r.name))].slice(0, 12);
     return { ok: false, error: 'name_not_found', message: `没找到「${name}」。当前会话里有：${names.join('、') || '(空)'}` };
@@ -120,7 +122,12 @@ export function resolveOpenTarget(rows, { name = null, cid = null } = {}) {
 }
 
 async function readMatchedPanel(ctx, target) {
-  const matches = (p) => !!p.header && (p.header.includes(target.name) || target.name === '-');
+  const matches = (p) => {
+    if (!p || !p.header) return false;
+    if (target.name === '-') return true;
+    if (target.cid && p.selectedCid && p.selectedCid === target.cid) return true;
+    return headerMatchesName(p.header, target.name) || (!!target.alias && headerMatchesName(p.header, target.alias));
+  };
   let panel = await readPanel(ctx);
   if (matches(panel)) return { matched: true, panel };
   await sleep(1200);
@@ -145,6 +152,7 @@ export async function next(args, { port }) {
     const body = {
       target,
       header: panel.header,
+      selectedCid: panel.selectedCid || '',
       headerMatched: matched,
       tabs: panel.tabs,
       text,
@@ -162,8 +170,9 @@ export const humanNext = (d) => {
     return [`未打开：${d.error}${d.header ? `（当前标题：${d.header}）` : ''}${d.target ? ` 目标：${d.target.name || '-'}` : ''}`];
   }
   if (!d.opened) return [d.note || (d.dryRun ? `将打开：${d.target.name}（${d.target.job}）` : '未打开')];
+  const alias = d.target.alias && d.target.alias !== d.target.name ? `（${d.target.alias}）` : '';
   return [
-    `已打开：${d.target.name}（${d.target.job}）  角标 ${d.target.badge}`,
+    `已打开：${d.target.name}${alias}（${d.target.job}）  角标 ${d.target.badge}`,
     `标题匹配：${d.headerMatched ? '是' : '否（' + d.header + '）'}`,
     `面板 tab：${(d.tabs || []).join(' / ') || '-'}`,
     '---',
@@ -199,6 +208,7 @@ export async function open(args, { port }) {
     const body = {
       target,
       header: panel.header,
+      selectedCid: panel.selectedCid || '',
       headerMatched: matched,
       tabs: panel.tabs,
       text,

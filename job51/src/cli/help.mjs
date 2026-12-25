@@ -45,6 +45,9 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
   attach-chat            下载沟通页附件简历（--out）
   attach-detail          下载详情页附件（--out）
   resume                 在线简历导出 PDF（--out，需先打开会话；--cid 可自动打开会话）
+  resume-text [--cid X] [--name X] [--max-chars N]
+                         直接读取会话右侧「在线简历」DOM 文本（不导出、不落盘、不消耗导出额度；
+                         --cid 可自动打开会话；支持 柯贤军 ↔ 柯先生 匿名标题匹配）
 
 出站
   invite                 单人邀投递，默认 dry-run（--confirm 才执行）

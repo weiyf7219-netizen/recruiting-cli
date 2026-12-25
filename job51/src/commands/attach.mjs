@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { clickAt } from '../lib/chat-dom.mjs';
+import { headerMatchesName } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,7 +50,7 @@ async function coordsOf(ctx, selectorExpr) {
 }
 
 /** 预览组件已打开 → 点「下载」→ 等落盘 → 复制到 --out */
-async function downloadFromPreview(ctx, args) {
+async function downloadFromPreview(ctx, args, header) {
   if (!args.out) fail('需要 --out <path.pdf>', 2);
 
   const btn = await coordsOf(ctx, `[...document.querySelectorAll('.container-options-item.item-download')].filter(e => e.offsetParent !== null)[0]`);
@@ -68,7 +69,8 @@ async function downloadFromPreview(ctx, args) {
       .map((f) => ({ f, t: fs.statSync(path.join(DOWNLOADS, f)).mtimeMs }))
       .sort((a, b) => b.t - a.t);
     if (!fresh.length) continue;
-    const cand = fresh.find((x) => x.f.includes(args.name || '')) || fresh[0];
+    const names = [args.name, ...String(header || '').split('|')].filter(Boolean);
+    const cand = fresh.find((x) => names.some((n) => x.f.includes(n))) || fresh[0];
     const p = path.join(DOWNLOADS, cand.f);
     const s1 = fs.statSync(p).size;
     await sleep(1200);
@@ -93,7 +95,7 @@ async function guard(args, ctx) {
   if (!args.out) fail('需要 --out <path.pdf>', 2);
   const header = await readHeader(ctx);
   if (!header) fail('当前没有打开的会话。先跑 job51 inbox next / inbox open', 2);
-  if (args.name && !header.includes(args.name)) fail(`当前会话是「${header}」，不是 ${args.name}`, 1);
+  if (args.name && !headerMatchesName(header, args.name)) fail(`当前会话是「${header}」，不是 ${args.name}`, 1);
   return header;
 }
 
@@ -110,7 +112,7 @@ export async function attachChat(args, { ctx }) {
     if (!(await waitFor(ctx, hasPreview))) fail('简历预览没打开（平台改版或附件未生成）', 3);
   }
 
-  const d = await downloadFromPreview(ctx, args);
+  const d = await downloadFromPreview(ctx, args, header);
   return { ...d, name: header, via: 'chat-card' };
 }
 
@@ -132,7 +134,7 @@ export async function attachDetail(args, { ctx }) {
     if (!(await waitFor(ctx, hasPreview))) fail('附件预览没打开（该候选人可能只有在线简历）', 1);
   }
 
-  const d = await downloadFromPreview(ctx, args);
+  const d = await downloadFromPreview(ctx, args, header);
   return { ...d, name: header, via: 'detail-panel' };
 }
 
