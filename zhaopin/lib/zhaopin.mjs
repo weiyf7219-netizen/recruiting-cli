@@ -1349,7 +1349,7 @@ function printHelp() {
                                          带 --confirm 后加 --greet 可在详情里点「打招呼」；
                                          加 --save-resume --out <path.pdf> 可在详情里点「存至本地」下载 PDF（不跳聊天页）；
                                          --close 完成后关闭详情弹层；写动作必须带 --name 核对身份；
-                                         打开详情受本地节流限制（10–15s/次）
+                                         打开详情受本地节流限制（20–35s/次）
   node zhaopin.mjs detail --indices 0,2,5 --confirm
                                          批量只读详情：逐个序号本地节流；不能与 --greet / --save-resume / --out / --close / --name 同时使用；
                                          单条失败继续，风控/登录失效立即停止
@@ -2285,6 +2285,7 @@ async function collectExtraPages(cdp, args, firstRes, firstScan, startPage, page
   let info = buildPageInfo(curRes, startPage, pageSize);
   while (pagesFetched < targetPages && info.hasMore) {
     const nextPage = curPage + 1;
+    await paceAcquire('search');
     const r = await evaluate(
       cdp,
       `(${zhaopinPageGotoPage.toString()})(${JSON.stringify({ pageNo: nextPage, pageSize, timeoutMs: 30000 })})`,
@@ -2379,6 +2380,7 @@ async function cmdNext(args) {
         patch.expectedCityIds = resolveRegionTree(tree.options, args.city, { maxCount: 10, includeRegionType: true });
       }
     }
+    await paceAcquire('next');
     const r = await evaluate(
       cdp,
       `(${zhaopinPageGotoPage.toString()})(${JSON.stringify({ pageNo: nextPage, pageSize, patch, timeoutMs: 30000 })})`,
@@ -2517,6 +2519,7 @@ function preflightSearchArgs(args) {
 }
 
 async function runSearchOnce(cdp, args, attempt = 0) {
+  await paceAcquire('search');
   await ensureSearchPageReady(cdp);
   const requestBodies = await startSearchRequestCapture(cdp);
   const built = await buildNewSearchCondition(cdp, args);
@@ -2745,7 +2748,7 @@ async function cmdDetail(args) {
         dryRun: true,
         indices,
         count: indices.length,
-        next: '核对序号后加 --confirm 才会依次打开详情（每个序号本地节流 10–15s）',
+        next: '核对序号后加 --confirm 才会依次打开详情（每个序号本地节流 20–35s）',
       }, null, 2));
       return;
     }
@@ -3840,14 +3843,14 @@ function buildCapabilities() {
           'hide-communicated', 'hide-viewed', 'recent-work-related', 'no-phone',
           'job-kw', 'org-kw', 'school-kw', 'major-kw', 'sort', 'page', 'page-size', 'pages',
         ],
-        note: '通过搜索页 Vuex 状态直接设置全部平台筛选并校验 /api/talent/search/list 请求回显；--job 省略=不限职位；--city 设置平台期望工作地（多选最多10，省/市/区级联）；--salary 按平台离散档位匹配；--pages 跨页采集按 candidateId 去重；--hide-communicated=未聊过，--hide-viewed=未看过，--recent-work-related=近一段工作相关，--no-phone=未获取号码(filteringDownloaded)；--age 平台预设保留在 effective.age；--status 平台 4 组分别覆盖 在职/在校、离职/离校 等卡片状态，卡片输出 careerStatus 原文及 careerStatusGroup/careerStatusGroupValue',
+        note: '每次调用受本地节流（20–35s/次，--pages 逐页节流）；通过搜索页 Vuex 状态直接设置全部平台筛选并校验 /api/talent/search/list 请求回显；--job 省略=不限职位；--city 设置平台期望工作地（多选最多10，省/市/区级联）；--salary 按平台离散档位匹配；--pages 跨页采集按 candidateId 去重；--hide-communicated=未聊过，--hide-viewed=未看过，--recent-work-related=近一段工作相关，--no-phone=未获取号码(filteringDownloaded)；--age 平台预设保留在 effective.age；--status 平台 4 组分别覆盖 在职/在校、离职/离校 等卡片状态，卡片输出 careerStatus 原文及 careerStatusGroup/careerStatusGroupValue',
       },
       next: {
         write: false,
         browser: true,
         engine: 'vuex',
         filters: ['city', 'page', 'page-size', 'pages', 'hide-communicated'],
-        note: '沿用当前智联搜索条件，用 Vuex 状态跳转到下一页/指定页并校验请求回显；--pages 可跨页采集；--hide-communicated 只校验当前「未聊过」仍勾选',
+        note: '沿用当前智联搜索条件，用 Vuex 状态跳转到下一页/指定页并校验请求回显；--pages 可跨页采集；--hide-communicated 只校验当前「未聊过」仍勾选；每次调用受本地节流（20–35s/次，--pages 逐页节流）',
       },
       'im status': { write: false, browser: true },
       'im list': {
@@ -3862,7 +3865,7 @@ function buildCapabilities() {
       shot: { write: false, browser: true },
       greet: { write: true, browser: true, note: '默认 dry-run；--confirm 才点击' },
       click: { write: true, browser: true, note: '默认 dry-run；--confirm 才点击' },
-      detail: { write: true, browser: true, note: '打开搜索详情弹层并回读；--confirm 后可带 --greet 在详情内打招呼、--save-resume --out 在详情内「存至本地」下载 PDF（不跳聊天页）；写动作必须带 --name 核对身份；--indices 0,2,5 批量只读详情（逐个本地节流 10–15s/次）' },
+      detail: { write: true, browser: true, note: '打开搜索详情弹层并回读；--confirm 后可带 --greet 在详情内打招呼、--save-resume --out 在详情内「存至本地」下载 PDF（不跳聊天页）；写动作必须带 --name 核对身份；--indices 0,2,5 批量只读详情（逐个本地节流 20–35s/次）' },
       eval: { write: true, browser: true, note: '必须 --confirm；只读表达式也需确认' },
       stop: { write: false, browser: true },
       version: { write: false, browser: false },

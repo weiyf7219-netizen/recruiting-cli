@@ -1,10 +1,10 @@
 /**
- * 搜索详情弹层（detail / click）的本地节流。
+ * 搜索/翻页/详情（search / next / detail / click）的本地节流。
  *
  * 背景：猎聘账号因 3 分钟内连开 90+ 份在线简历被判「账号行为异常」；智联的 `detail`
  * 同样每打开一次就消耗平台查看额度，脚本循环调用有同样的风险。节流放在 CLI 这一层，
  * 脚本循环也绕不过去：
- *   - 每次打开详情之间随机间隔 10–15 秒（不满足就等待）；
+ *   - 相邻两次操作之间随机间隔 20–35 秒（不满足就等待）；
  *   - 不设小时/日上限。
  *
  * 状态文件：`~/.zhaopin-cli/pace.json`（可用 ZHAOPIN_PACE_DIR 覆盖目录）。
@@ -15,9 +15,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 /** 两次打开详情之间的最小间隔 */
-export const PACE_MIN_INTERVAL_MS = 10_000;
-/** 最小间隔之上再叠加的随机抖动（0–5s，即 10–15s） */
-export const PACE_JITTER_MS = 5_000;
+export const PACE_MIN_INTERVAL_MS = 20_000;
+/** 最小间隔之上再叠加的随机抖动（0–15s，即 20–35s） */
+export const PACE_JITTER_MS = 15_000;
 
 const KEEP_MS = 24 * 3600_000;
 const DEFAULT_DIR = process.env.ZHAOPIN_PACE_DIR || path.join(os.homedir(), '.zhaopin-cli');
@@ -67,7 +67,7 @@ function paceCounts(opts = {}) {
 }
 
 /**
- * 在打开搜索详情前调用：按上次调用时间等待 10–15s 随机间隔（不够就等待），并占位写入时间戳。
+ * 在重量级操作前调用：按上次调用时间等待 20–35s 随机间隔（不够就等待），并占位写入时间戳。
  */
 export async function paceAcquire(command, opts = {}) {
   const dir = opts.dir ?? DEFAULT_DIR;

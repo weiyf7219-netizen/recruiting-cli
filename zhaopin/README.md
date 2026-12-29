@@ -83,7 +83,7 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 
 ### 详情读取与本地节流
 
-- `detail` / `click`（真正打开详情时）受本地节流限制：每次打开之间随机间隔 10–15 秒（不够就等待）；不设小时/日上限。状态文件 `~/.zhaopin-cli/pace.json`（可用 `ZHAOPIN_PACE_DIR` 覆盖目录）。
+- `search` / `next`（含 `--pages` 逐页）与 `detail` / `click`（真正打开详情时）共用本地节流：每次操作之间随机间隔 20–35 秒（不够就等待）；不设小时/日上限。状态文件 `~/.zhaopin-cli/pace.json`（可用 `ZHAOPIN_PACE_DIR` 覆盖目录）。
 - 批量只读详情：`zhaopin detail --indices 0,2,5 --confirm`（逗号分隔，来自同一次 `scan` 的 `#` 列，按序去重）。不能与 `--greet` / `--save-resume` / `--out` / `--close` / `--name` 同时使用；每个序号逐个节流，单条失败继续，风控/登录失效立即停止；输出 `{results:[{ok,index,…}|{ok:false,index,error}],stopped?}`。
 
 ## 输出位置

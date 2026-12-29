@@ -3,17 +3,14 @@
  *
  * 流程：重置筛选/职位范围 -> 写入本次筛选 -> 触发页面搜索 -> 从 Vue itemsForShow 读取整页。
  * page 1 与 page N 走同一条路径，输出统一卡片结构（含 platform / 候选人 ID）。
- * --pages N：一次调用顺序读取 N 页（页间等待 3–4 秒），达到末页或空页自动停止。
+ * --pages N：一次调用顺序读取 N 页（每页由本地节流控制间隔），达到末页或空页自动停止。
  * 筛选归一化在 lib/search-filters.mjs；页面交互在 adapters/search-page.mjs。
  */
 import { fail, print } from '../cli/output.mjs';
 import { resolvePort } from '../core/state.mjs';
 import { parseSearchArgs, buildSearchRequest, mapVueItemToHit } from '../lib/search-filters.mjs';
 import { runSearchPage } from '../adapters/search-page.mjs';
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const PAGE_GAP_MIN_MS = 3000;
-const PAGE_GAP_JITTER_MS = 1000;
+import { paceAcquire } from '../core/pacing.mjs';
 
 export function humanSearch(data) {
   const range = Array.isArray(data.pages) && data.pages.length > 1
@@ -32,6 +29,7 @@ export function humanSearch(data) {
 }
 
 async function fetchPage(port, builtSpec, pageNo) {
+  await paceAcquire('search');
   const result = await runSearchPage(port, { ...builtSpec, page: pageNo });
   if (!result.ok) {
     const code = result.code || 'SEARCH_ERROR';
@@ -96,11 +94,6 @@ export async function search(rawArgs, { json = false } = {}) {
   let pagesFetched = 0;
   for (let i = 0; i < pagesCount; i += 1) {
     const pageNo = startPage + i;
-    if (i > 0) {
-      const gap = PAGE_GAP_MIN_MS + Math.floor(Math.random() * PAGE_GAP_JITTER_MS);
-      process.stderr.write(`[search] 页间等待 ${(gap / 1000).toFixed(1)}s 后读取第 ${pageNo} 页…\n`);
-      await sleep(gap);
-    }
     const one = await fetchPage(port, built.spec, pageNo);
     pagesFetched += 1;
     pageSize = one.pageSize;

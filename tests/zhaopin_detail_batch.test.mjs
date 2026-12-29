@@ -98,7 +98,7 @@ test('runDetailBatch: 节流上限触发时停止后续并带回 paceStopped', a
   assert.match(paceStopped, /本地节流/);
 });
 
-test('pace: 首次不等待，二次按 10–15s 间隔等待', async (t) => {
+test('pace: 首次不等待，二次按 20–35s 间隔等待', async (t) => {
   const dir = makeDir(t);
   const base = localNoon();
   const sleeps = [];

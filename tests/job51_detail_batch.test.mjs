@@ -114,7 +114,7 @@ test('runDetailBatch: 每份前先节流、单条失败继续、isFatal 立即�
   assert.match(stopped.paceStopped, /本地节流/);
 });
 
-test('pace: 首次不等待，二次按 10–15s 间隔等待；间隔足够不等待', async (t) => {
+test('pace: 首次不等待，二次按 20–35s 间隔等待；间隔足够不等待', async (t) => {
   const dir = makeDir(t);
   const base = localNoon();
   const sleeps = [];
@@ -127,7 +127,7 @@ test('pace: 首次不等待，二次按 10–15s 间隔等待；间隔足够不�
   assert.equal(readPaceState(dir).calls.length, 2);
 
   const sleeps2 = [];
-  await paceAcquire('inspect', { dir, now: base + 60_000, sleep: async (ms) => { sleeps2.push(ms); }, random: () => 1 });
+  await paceAcquire('inspect', { dir, now: base + 120_000, sleep: async (ms) => { sleeps2.push(ms); }, random: () => 1 });
   assert.deepEqual(sleeps2, []);
 });
 

@@ -22,7 +22,7 @@ npm link                    # 之后可直接敲 job51
 
 | 命令 | 作用 | 读写 | 状态 |
 |---|---|---|---|
-| `search "<关键词>" [筛选参数] [--page N] [--pages N]` | 通过官方登录态直接操作人才搜索页 Vue 状态：每次调用先重置页面筛选与职位范围，再写入本次筛选并触发搜索；从 Vue `itemsForShow` 读取完整一页（50 条）。page 1 与 page N 输出同一结构（含 `platform`/`platformCandidateId`/`resumeId`/`education`/`work` 等）。`--edu/--exp/--age/--active/--school/--gender/--status` 自动识别计划写法；无精确档位的经验/年龄区间跳过并提示本地硬筛；`--salary` 不传给平台并提示本地硬筛；暂不支持 `--position`；`--pages N` 一次顺序读 N 页（页间 3–4 秒） | 只读 | 已实现 |
+| `search "<关键词>" [筛选参数] [--page N] [--pages N]` | 通过官方登录态直接操作人才搜索页 Vue 状态：每次调用先重置页面筛选与职位范围，再写入本次筛选并触发搜索；从 Vue `itemsForShow` 读取完整一页（50 条）。page 1 与 page N 输出同一结构（含 `platform`/`platformCandidateId`/`resumeId`/`education`/`work` 等）。`--edu/--exp/--age/--active/--school/--gender/--status` 自动识别计划写法；无精确档位的经验/年龄区间跳过并提示本地硬筛；`--salary` 不传给平台并提示本地硬筛；暂不支持 `--position`；`--pages N` 一次顺序读 N 页（每页受本地节流 20–35s/次） | 只读 | 已实现 |
 | `inbox count` | 新招呼 / 已读未回 / 会话行数 | 只读 | 已实现 |
 | `inbox next` | 打开第一条未读聊天会话，返回正文（跳过已读/平台推荐；`--dry-run` 只看不点） | **打开即已读** | 已实现 |
 | `inbox status` | 全部会话里的未读角标行/条数 + 已读未回 + 平台推荐行数 | 只读 | 已实现 |
@@ -75,7 +75,7 @@ job51 search "软件工程师" --city 深圳 \
 
 ### 详情读取与本地节流
 
-- `inspect` / `detail-action` / `print-resume`（真正打开简历详情页时）受本地节流限制：每次打开之间随机间隔 10–15 秒（不够就等待）；不设小时/日上限。状态文件 `~/.51job-cli/pace.json`（可用 `JOB51_PACE_DIR` 覆盖目录）。
+- `search`（每页）与 `inspect` / `detail-action` / `print-resume`（真正打开简历详情页时）共用本地节流：每次打开之间随机间隔 20–35 秒（不够就等待）；不设小时/日上限。状态文件 `~/.51job-cli/pace.json`（可用 `JOB51_PACE_DIR` 覆盖目录）。
 - `job51 inspect` 提供与官方 `51job inspect` 同类的只读详情读取（打开搜索详情页回读在线简历文本），额外带本地节流、批量与断点续跑；寻源批量读详情请用 `job51 inspect`。
 - 批量只读详情：`job51 inspect --resume-ids-file <file> --json`（每行一个简历 ID，`#` 为注释，按序去重）；每份逐个节流，不能与写动作混用；输出 `{results:[{resumeId,ok,…}|{resumeId,ok:false,error}],stopped?}`。
 

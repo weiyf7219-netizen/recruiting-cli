@@ -3,7 +3,7 @@
  *
  * 单人：`job51 inspect --resume-id <ID> [--job-id <ID>] [--json]`
  * 批量：`job51 inspect --resume-ids-file <file> [--out-dir <dir>] [--json]`
- *   - 每份简历打开前过本地节流（10–15s/次，不设小时/日上限）；
+ *   - 每份简历打开前过本地节流（20–35s/次，不设小时/日上限）；
  *   - 单条失败继续；登录态失效 / 风控提示立即中止；
  *   - --out-dir 时把每份结果写成 <resumeId>.json，已存在非空文件自动跳过（断点续跑）。
  *
