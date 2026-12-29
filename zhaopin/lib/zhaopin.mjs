@@ -55,6 +55,8 @@ import {
   summarizeImItems,
   validateImListOptions,
 } from './im-list.mjs';
+import { paceAcquire } from './pacing.mjs';
+import { parseDetailIndices, runDetailBatch } from './detail-batch.mjs';
 
 const VERSION = '0.1.0';
 const PORT = Number(process.env.ZHAOPIN_CDP_PORT || 9333);
@@ -115,6 +117,7 @@ function parseArgs(argv) {
     else if (a === '--exclude-weakening') args.excludeWeakening = true;
     else if (a === '--out') args.out = argv[++i];
     else if (a === '--index') args.index = Number(argv[++i]);
+    else if (a === '--indices') args.indices = argv[++i];
     else if (a === '--name') args.name = argv[++i];
     else if (a === '--url') args.url = argv[++i];
     else if (a === '--limit') {
@@ -1345,7 +1348,11 @@ function printHelp() {
                                          打开第 N 张卡的搜索详情弹层并回读详情文本；
                                          带 --confirm 后加 --greet 可在详情里点「打招呼」；
                                          加 --save-resume --out <path.pdf> 可在详情里点「存至本地」下载 PDF（不跳聊天页）；
-                                         --close 完成后关闭详情弹层；写动作必须带 --name 核对身份
+                                         --close 完成后关闭详情弹层；写动作必须带 --name 核对身份；
+                                         打开详情受本地节流限制（10–15s/次）
+  node zhaopin.mjs detail --indices 0,2,5 --confirm
+                                         批量只读详情：逐个序号本地节流；不能与 --greet / --save-resume / --out / --close / --name 同时使用；
+                                         单条失败继续，风控/登录失效立即停止
   node zhaopin.mjs eval --expr "<js>" --confirm
                                          只读调试；确认表达式只读后加 --confirm
   node zhaopin.mjs stop                  关闭本工具启动的浏览器
@@ -2663,43 +2670,21 @@ async function cmdSearch(args) {
   }
 }
 
-async function cmdDetail(args) {
-  if (!Number.isInteger(args.index) || args.index < 0) {
-    throw new Error('必须提供 --index <序号>（来自同一次 scan 的 # 列）');
-  }
-  const writeActions = Boolean(args.greet || args.saveResume);
-  if (!args.confirm) {
-    console.log(JSON.stringify({
-      dryRun: true,
-      index: args.index,
-      name: args.name || null,
-      greet: Boolean(args.greet),
-      saveResume: Boolean(args.saveResume),
-      resumeOut: args.saveResume ? (args.out || null) : null,
-      next: `核对姓名后加 --confirm 才会打开详情${writeActions ? '并执行选定动作' : ''}`,
-    }, null, 2));
-    return;
-  }
-  if (writeActions && !args.name) {
-    throw new Error('带 --greet 或 --save-resume 时必须提供 --name <姓名片段> 核对身份');
-  }
-  if (args.saveResume && !args.out) {
-    throw new Error('--save-resume 必须同时提供 --out <path.pdf>');
-  }
+async function detailOnce(args, index) {
   const { cdp } = await connectCurrent(args);
   let summary = null;
   try {
-    const r = await evaluate(cdp, `(${pageOpenDetail.toString()})(${args.index})`, { timeout: 90000 });
+    const r = await evaluate(cdp, `(${pageOpenDetail.toString()})(${index})`, { timeout: 90000 });
     if (!r?.found) throw new Error(r?.reason || '无法定位卡片');
     if (args.name && (!r.name || !r.name.includes(args.name))) {
-      throw new Error(`身份不匹配：第 ${args.index} 张卡是「${r.name || '未识别到姓名'}」，不是「${args.name}」。已停止。`);
+      throw new Error(`身份不匹配：第 ${index} 张卡是「${r.name || '未识别到姓名'}」，不是「${args.name}」。已停止。`);
     }
     if (args.out && !args.saveResume) {
       fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
       fs.writeFileSync(args.out, JSON.stringify(r, null, 2));
     }
     summary = {
-      index: args.index,
+      index,
       name: r.name,
       opened: r.opened,
       via: r.via,
@@ -2736,14 +2721,89 @@ async function cmdDetail(args) {
       summary.close = await evaluate(cdp, `(${pageCloseDetail.toString()})()`, { timeout: 10000 });
     }
 
-    console.log(JSON.stringify(summary, null, 2));
+    return summary;
   } catch (e) {
-    if (summary) {
-      console.log(JSON.stringify({ ...summary, ok: false, error: String((e && e.message) || e) }, null, 2));
-    }
+    if (summary) e.summary = summary;
     throw e;
   } finally {
     cdp.close();
+  }
+}
+
+async function cmdDetail(args) {
+  // 批量只读：--indices 0,2,5 --confirm（每个序号单独本地节流）
+  if (args.indices !== undefined) {
+    if (args.index !== undefined) {
+      throw new Error('用法: --indices 不能与 --index 同时使用');
+    }
+    if (args.greet || args.saveResume || args.out || args.close || args.name) {
+      throw new Error('用法: detail --indices 批量只读，不能与 --greet / --save-resume / --out / --close / --name 同时使用');
+    }
+    const indices = parseDetailIndices(args.indices);
+    if (!args.confirm) {
+      console.log(JSON.stringify({
+        dryRun: true,
+        indices,
+        count: indices.length,
+        next: '核对序号后加 --confirm 才会依次打开详情（每个序号本地节流 10–15s）',
+      }, null, 2));
+      return;
+    }
+    const { results, paceStopped } = await runDetailBatch({
+      indices,
+      pace: () => paceAcquire('detail'),
+      openOne: (index) => detailOnce(args, index),
+      isFatal: (message) => {
+        const code = exitCodeForError(message);
+        return code === 3 || code === 4;
+      },
+    });
+    if (args.envelope) {
+      emitJson(args, 'detail', results, {
+        partial: Boolean(paceStopped),
+        ...(paceStopped ? { stopped: paceStopped } : {}),
+      });
+    } else {
+      console.log(JSON.stringify({
+        results,
+        ...(paceStopped ? { stopped: paceStopped } : {}),
+      }, null, 2));
+    }
+    if (paceStopped) process.exitCode = 8;
+    return;
+  }
+
+  if (!Number.isInteger(args.index) || args.index < 0) {
+    throw new Error('必须提供 --index <序号>（来自同一次 scan 的 # 列）');
+  }
+  const writeActions = Boolean(args.greet || args.saveResume);
+  if (!args.confirm) {
+    console.log(JSON.stringify({
+      dryRun: true,
+      index: args.index,
+      name: args.name || null,
+      greet: Boolean(args.greet),
+      saveResume: Boolean(args.saveResume),
+      resumeOut: args.saveResume ? (args.out || null) : null,
+      next: `核对姓名后加 --confirm 才会打开详情${writeActions ? '并执行选定动作' : ''}`,
+    }, null, 2));
+    return;
+  }
+  if (writeActions && !args.name) {
+    throw new Error('带 --greet 或 --save-resume 时必须提供 --name <姓名片段> 核对身份');
+  }
+  if (args.saveResume && !args.out) {
+    throw new Error('--save-resume 必须同时提供 --out <path.pdf>');
+  }
+  await paceAcquire('detail');
+  try {
+    const summary = await detailOnce(args, args.index);
+    console.log(JSON.stringify(summary, null, 2));
+  } catch (e) {
+    if (e && e.summary) {
+      console.log(JSON.stringify({ ...e.summary, ok: false, error: String((e && e.message) || e) }, null, 2));
+    }
+    throw e;
   }
 }
 
@@ -3802,7 +3862,7 @@ function buildCapabilities() {
       shot: { write: false, browser: true },
       greet: { write: true, browser: true, note: '默认 dry-run；--confirm 才点击' },
       click: { write: true, browser: true, note: '默认 dry-run；--confirm 才点击' },
-      detail: { write: true, browser: true, note: '打开搜索详情弹层并回读；--confirm 后可带 --greet 在详情内打招呼、--save-resume --out 在详情内「存至本地」下载 PDF（不跳聊天页）；写动作必须带 --name 核对身份' },
+      detail: { write: true, browser: true, note: '打开搜索详情弹层并回读；--confirm 后可带 --greet 在详情内打招呼、--save-resume --out 在详情内「存至本地」下载 PDF（不跳聊天页）；写动作必须带 --name 核对身份；--indices 0,2,5 批量只读详情（逐个本地节流 10–15s/次）' },
       eval: { write: true, browser: true, note: '必须 --confirm；只读表达式也需确认' },
       stop: { write: false, browser: true },
       version: { write: false, browser: false },
@@ -3890,7 +3950,7 @@ async function main() {
 main().catch((e) => {
   const message = e && e.message ? e.message : String(e);
   const argv = process.argv.slice(2);
-  const code = exitCodeForError(message);
+  const code = e && e.name === 'PaceLimitError' ? 8 : exitCodeForError(message);
   if (argv.includes('--envelope')) {
     const args = parseArgs(argv);
     console.log(JSON.stringify(makeEnvelope(actionFromArgs(args), null, {}, { code, message }), null, 2));

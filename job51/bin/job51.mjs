@@ -21,6 +21,7 @@ import { resumePdf, humanResume } from '../src/commands/resume.mjs';
 import { resumeText, humanResumeText } from '../src/commands/resume-text.mjs';
 import { printResume, humanPrintResume } from '../src/commands/print-resume.mjs';
 import { detailAction, humanDetailAction } from '../src/commands/detail-action.mjs';
+import { inspect, humanInspect } from '../src/commands/inspect.mjs';
 import { invite, humanInvite } from '../src/commands/invite.mjs';
 import { search } from '../src/commands/search.mjs';
 import { openChat } from '../src/core/cdp.mjs';
@@ -129,6 +130,20 @@ async function main() {
     }
   }
 
+  if (key === 'inspect') {
+    const port = resolvePort(flags.port);
+    const args = {
+      resumeId: typeof flags['resume-id'] === 'string' ? flags['resume-id'] : null,
+      idsFile: typeof flags['resume-ids-file'] === 'string' ? flags['resume-ids-file'] : null,
+      jobId: typeof flags['job-id'] === 'string' ? flags['job-id'] : null,
+      outDir: typeof flags['out-dir'] === 'string' ? flags['out-dir'] : null,
+      maxChars: flags['max-chars'],
+    };
+    const d = await inspect(args, { port });
+    print(d, flags, humanInspect);
+    return d && d.stopped ? 4 : 0;
+  }
+
   if (key === 'detail-action') {
     const port = resolvePort(flags.port);
     const args = {
@@ -182,7 +197,7 @@ async function main() {
 
   if (NOT_READY[key]) fail(`${key} 尚未实现（${NOT_READY[key]}）`, 2);
 
-  fail(`未知命令：${key}\n可用：search / detail-action / print-resume / inbox count|next|status|list|open / attach-chat / attach-detail / resume / invite / capabilities`, 2);
+  fail(`未知命令：${key}\n可用：search / inspect / detail-action / print-resume / inbox count|next|status|list|open / attach-chat / attach-detail / resume / invite / capabilities`, 2);
 }
 
 main().then(
@@ -191,6 +206,10 @@ main().then(
     if (e instanceof ExitError) {
       process.stderr.write(`✖ ${e.message}\n`);
       process.exit(e.code);
+    }
+    if (e && e.name === 'PaceLimitError') {
+      process.stderr.write(`✖ ${e.message}\n`);
+      process.exit(4);
     }
     process.stderr.write(`✖ ${e && e.message ? e.message : e}\n`);
     process.exit(1);

@@ -10,7 +10,7 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
   search "<关键词>" [--city 城市] [--residence 居住地] [--edu 学历] [--exp 经验] [--age 年龄]
                     [--active 活跃度] [--school 学校性质] [--gender 性别] [--status 求职状态]
                     [--industry 行业] [--func 职能] [--work-industry 行业] [--work-func 职能]
-                    [--page N] [--json]
+                    [--page N] [--pages N] [--json]
                          固定按关键词搜索；每次调用先重置页面筛选与职位范围；每页返回完整 50 条
                          page 1 与后续页输出同一结构（含 platform / platformCandidateId / resumeId /
                          education / work 等字段）
@@ -18,6 +18,7 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
                          --active 平台可选：近1周|近2周|近1个月|近2个月|近6个月|近1年|1年及以上（未传默认近1年）
                          --exp/--age 无精确档位时自动跳过并在 stderr 提示本地硬筛
                          --salary 页面为固定档位，不传给平台，提示本地硬筛
+                         --pages N 一次顺序读取 N 页（页间等待 3–4 秒），到达末页/空页自动停
                          暂不支持 --position（请用关键词搜索，或直接 51job search --position）
 
 人才沟通（逐人闭环；打开会话即已读，不可逆）
@@ -29,6 +30,11 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
   inbox open --name X    指定姓名打开（--cid 消歧；可在全部会话中打开，含已读；--dry-run 只看不点）
 
 寻源详情页闭环（不跳聊天页）
+  inspect --resume-id <ID> [--job-id <ID>] [--max-chars N] [--json]
+  inspect --resume-ids-file <file> [--job-id <ID>] [--out-dir <dir>] [--max-chars N] [--json]
+                         只读打开 51job 搜索详情页并回读在线简历文本（不打招呼、不导出 PDF）；
+                         批量模式逐份节流，单条失败继续；--out-dir 写 <resumeId>.json，已有文件自动跳过；
+                         打开详情页受本地节流（10–15s/次，不设小时/日上限）
   detail-action --resume-id <ID> [--job-id <岗位ID>] [--name <姓名片段>] [--greet] [--out <path.pdf>]
                 [--confirm] [--close]
                          在 51job 搜索详情页内完成「打招呼 + 导出 PDF」；默认复用匹配详情页，

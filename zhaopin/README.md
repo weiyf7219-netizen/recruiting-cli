@@ -34,6 +34,7 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `greet --index N --name <片段> [--confirm]` | 对第 N 张卡点「立即聊」 | **是**，默认 dry-run |
 | `click --index N [--confirm]` | 打开简历详情并回读 | **是**，默认 dry-run |
 | `detail --index N [--confirm] [--out f] [--name 片段] [--greet] [--save-resume] [--close]` | 打开搜索详情弹层并回读；`--confirm` 后可加 `--greet` 在详情内打招呼、`--save-resume --out <pdf>` 在详情内「存至本地」下载（不跳聊天页）；写动作必须带 `--name` | **是**，默认 dry-run |
+| `detail --indices 0,2,5 --confirm` | 批量只读详情（逗号分隔的序号，逐个本地节流；单条失败继续） | **是**（打开详情） |
 | `eval --expr <js> --confirm` | 页面内执行 JS（调试） | 可能 |
 | `stop` | 关闭浏览器 | 否 |
 | `version` / `capabilities` | 版本 / 静态能力清单（JSON，不连浏览器） | 否 |
@@ -79,6 +80,11 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
   - `candidateId` 来自卡片 DOM 的 `data-*`、链接参数，或页面 Vue 数据里的 `resumeNumber/resumeId/userId/sessionId`（实测推荐卡片和聊天行都返回 `vue:resumeNumber`）
   - 取不到时 `idQuality=weak`，`candidateKey` 是姓名/岗位/公司弱去重键，**不能当稳定主键**
 - 退出码：0 成功 / 1 业务失败 / 2 参数或环境 / 3 登录或验证 / 4 风控或受限 / 5 额度或付费 / 6 选择器或页面 / 7 结果未确认
+
+### 详情读取与本地节流
+
+- `detail` / `click`（真正打开详情时）受本地节流限制：每次打开之间随机间隔 10–15 秒（不够就等待）；不设小时/日上限。状态文件 `~/.zhaopin-cli/pace.json`（可用 `ZHAOPIN_PACE_DIR` 覆盖目录）。
+- 批量只读详情：`zhaopin detail --indices 0,2,5 --confirm`（逗号分隔，来自同一次 `scan` 的 `#` 列，按序去重）。不能与 `--greet` / `--save-resume` / `--out` / `--close` / `--name` 同时使用；每个序号逐个节流，单条失败继续，风控/登录失效立即停止；输出 `{results:[{ok,index,…}|{ok:false,index,error}],stopped?}`。
 
 ## 输出位置
 

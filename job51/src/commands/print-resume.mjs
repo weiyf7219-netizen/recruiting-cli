@@ -21,6 +21,7 @@ import {
 } from '../core/detail.mjs';
 import { browserSend } from '../core/cdp.mjs';
 import { fail } from '../cli/output.mjs';
+import { paceAcquire } from '../core/pacing.mjs';
 
 export { isDetailUrl, resumeIdFromUrl, detailUrlFor };
 
@@ -31,6 +32,7 @@ export async function printResume(args, { port }) {
   const jobIdArg = String(args.jobId || '').trim();
   const nameArg = String(args.name || '').trim();
 
+  await paceAcquire('print-resume');
   const { ctx, target, createdTargetId } = await openDetailTarget(port, {
     resumeId: resumeIdArg,
     jobId: jobIdArg,

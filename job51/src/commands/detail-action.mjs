@@ -18,6 +18,7 @@ import {
   UNAVAILABLE_RE,
 } from '../core/detail.mjs';
 import { fail } from '../cli/output.mjs';
+import { paceAcquire } from '../core/pacing.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -97,6 +98,7 @@ export async function detailAction(args, { port }) {
   if (!wantGreet && !wantOut) fail('至少需要 --greet 或 --out', 2);
   const out = wantOut ? path.resolve(args.out) : null;
 
+  await paceAcquire('detail-action');
   const { ctx, target, createdTargetId } = await openDetailTarget(port, {
     resumeId: resumeIdArg,
     jobId: jobIdArg,

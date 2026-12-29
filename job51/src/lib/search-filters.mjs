@@ -241,7 +241,7 @@ export function normalizeJob51Status(raw) {
 
 const VALUE_FLAGS = new Set([
   'city', 'residence', 'edu', 'exp', 'age', 'active', 'school', 'gender', 'status',
-  'industry', 'func', 'work-industry', 'work-func', 'salary', 'position', 'page',
+  'industry', 'func', 'work-industry', 'work-func', 'salary', 'position', 'page', 'pages',
 ]);
 
 /**
@@ -252,6 +252,7 @@ export function parseSearchArgs(rawArgs = []) {
   const filters = {};
   const positionals = [];
   let pageRaw;
+  let pagesRaw;
   let position;
   for (let i = 0; i < rawArgs.length; i += 1) {
     const a = rawArgs[i];
@@ -262,7 +263,7 @@ export function parseSearchArgs(rawArgs = []) {
     const flag = eq >= 0 ? a.slice(2, eq) : a.slice(2);
     if (flag === 'json') continue;
     if (!VALUE_FLAGS.has(flag)) {
-      throw new Error(`未知参数 --${flag}。可用：--city --residence --edu --exp --age --active --school --gender --status --industry --func --work-industry --work-func --salary --position --page`);
+      throw new Error(`未知参数 --${flag}。可用：--city --residence --edu --exp --age --active --school --gender --status --industry --func --work-industry --work-func --salary --position --page --pages`);
     }
     let value;
     if (eq >= 0) {
@@ -275,6 +276,7 @@ export function parseSearchArgs(rawArgs = []) {
     }
     if (String(value) === '') throw new Error(`--${flag} 不能为空`);
     if (flag === 'page') pageRaw = value;
+    else if (flag === 'pages') pagesRaw = value;
     else if (flag === 'position') position = value;
     else filters[flag] = value;
   }
@@ -283,7 +285,18 @@ export function parseSearchArgs(rawArgs = []) {
     page = Number(pageRaw);
     if (!Number.isInteger(page) || page < 1) throw new Error('--page 必须是正整数');
   }
-  return { page, keyword: positionals.join(' ').trim(), filters, position };
+  let pages;
+  if (pagesRaw !== undefined) {
+    pages = Number(pagesRaw);
+    if (!Number.isInteger(pages) || pages < 1) throw new Error('--pages 必须是正整数');
+  }
+  return {
+    page,
+    keyword: positionals.join(' ').trim(),
+    filters,
+    position,
+    ...(pages !== undefined ? { pages } : {}),
+  };
 }
 
 /**
