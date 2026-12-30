@@ -58,7 +58,6 @@ export async function connect(target) {
   const withTimeout = (p, ms, label) =>
     Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`CDP timeout ${label} ${ms}ms`)), ms))]);
   const recover = async () => {
-    try { await withTimeout(rawSend('Page.bringToFront', {}), 4000, 'bringToFront'); } catch {}
     try { await withTimeout(rawSend('Page.stopLoading', {}), 4000, 'stopLoading'); } catch {}
     await sleep(700);
   };
@@ -112,7 +111,7 @@ export async function ensureChatPage(port) {
   for (let i = 0; i < 50; i++) {
     if (!createdTargetId && i % 10 === 0) {
       try {
-        const res = await browserSend(port, 'Target.createTarget', { url: CHAT_URL });
+        const res = await browserSend(port, 'Target.createTarget', { url: CHAT_URL, background: true });
         createdTargetId = res && res.targetId ? res.targetId : null;
       } catch {}
     }
@@ -128,7 +127,6 @@ export async function openChat(port) {
   if (!target) fail('找不到/打不开 51job 人才沟通页（先跑：51job login）', 2);
   const ctx = await connect(target);
   await ctx.send('Runtime.enable');
-  try { await ctx.send('Page.bringToFront'); } catch {}
 
   const probe = () => ctx.ev(`(() => {
     const href = location.href || '';

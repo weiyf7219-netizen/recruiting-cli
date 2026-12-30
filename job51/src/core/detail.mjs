@@ -67,7 +67,7 @@ export async function openDetailTarget(port, { resumeId = '', jobId = '', reuse 
 
   let createdTargetId = null;
   if (!target) {
-    const res = await browserSend(port, 'Target.createTarget', { url: detailUrlFor(resumeId, jobId) });
+    const res = await browserSend(port, 'Target.createTarget', { url: detailUrlFor(resumeId, jobId), background: true });
     createdTargetId = res && res.targetId ? res.targetId : null;
     if (!createdTargetId) fail('无法创建 51job 简历详情标签页', 2);
     target = await findDetailTarget(port, { targetId: createdTargetId, resumeId });
@@ -76,9 +76,6 @@ export async function openDetailTarget(port, { resumeId = '', jobId = '', reuse 
 
   const ctx = await connect(target);
   await ctx.send('Runtime.enable');
-  if (!createdTargetId) {
-    try { await ctx.send('Page.bringToFront'); } catch {}
-  }
   return { ctx, target, createdTargetId };
 }
 

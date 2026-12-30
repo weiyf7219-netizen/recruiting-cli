@@ -52,7 +52,7 @@ async function ensureSearchTarget(port) {
       try { ctx.ws.close(); } catch {}
     } catch {}
   } else {
-    try { await browserSend(port, 'Target.createTarget', { url: SEARCH_URL }); } catch {}
+    try { await browserSend(port, 'Target.createTarget', { url: SEARCH_URL, background: true }); } catch {}
   }
   await sleep(1500);
   for (let i = 0; i < 40; i += 1) {
@@ -334,7 +334,6 @@ export async function runSearchPage(port, spec) {
   if (!target) return { ok: false, code: 'SEARCH_PAGE_NOT_FOUND', message: '未找到/打不开 51job 人才搜索页；先跑 51job login' };
   const ctx = await connect(target);
   await ctx.send('Runtime.enable');
-  try { await ctx.send('Page.bringToFront'); } catch {}
   try {
     let ready = false;
     for (let i = 0; i < 60; i += 1) {

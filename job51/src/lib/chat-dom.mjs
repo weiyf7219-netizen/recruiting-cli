@@ -7,7 +7,26 @@ import { fail, ExitError } from '../cli/output.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+export async function ensureVisible(ctx) {
+  try {
+    if ((await ctx.ev('document.visibilityState')) === 'visible') return true;
+    await ctx.send('Page.bringToFront').catch(() => {});
+    try {
+      const info = await ctx.send('Browser.getWindowForTarget', {});
+      if (info?.windowId && info.bounds?.windowState === 'minimized') {
+        await ctx.send('Browser.setWindowBounds', { windowId: info.windowId, bounds: { windowState: 'normal' } }).catch(() => {});
+        await ctx.send('Page.bringToFront').catch(() => {});
+      }
+    } catch {}
+    await sleep(300);
+    return (await ctx.ev('document.visibilityState')) === 'visible';
+  } catch {
+    return false;
+  }
+}
+
 export async function clickAt(ctx, x, y) {
+  await ensureVisible(ctx);
   await ctx.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
   await ctx.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 }

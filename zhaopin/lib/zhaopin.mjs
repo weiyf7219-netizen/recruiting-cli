@@ -329,7 +329,6 @@ async function ensureBrowser({ open = true } = {}) {
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled',
-    '--start-maximized',
   ];
   if (open) args.push(PAGES.home);
 
@@ -1472,10 +1471,8 @@ async function connectCurrent(args) {
     await sleep(2000);
   }
   const cdp = await connectPage(page);
-  // 2026-12-08：标签页在后台（document.visibilityState=hidden）时，CDP 的
-  // Input.dispatchMouseEvent 会被丢弃——表现是“坐标点击毫无反应但不报错”。
-  // 动任何页面之前先把目标页提到前台，否则 click/greet/search 会静默失效。
-  await ensurePageVisible(cdp);
+  // 默认不前置：读/搜索命令在后台标签即可执行；只有需要真实输入/渲染的命令
+  // 才在动作前按需调用 ensurePageVisible()。
   return { cdp, page };
 }
 
@@ -1485,13 +1482,13 @@ async function ensurePageVisible(cdp) {
     await cdp.send('Page.bringToFront').catch(() => {});
     try {
       const info = await cdp.send('Browser.getWindowForTarget', {});
-      if (info?.windowId) {
+      if (info?.windowId && info.bounds?.windowState === 'minimized') {
         await cdp
-          .send('Browser.setWindowBounds', { windowId: info.windowId, bounds: { windowState: 'maximized' } })
+          .send('Browser.setWindowBounds', { windowId: info.windowId, bounds: { windowState: 'normal' } })
           .catch(() => {});
+        await cdp.send('Page.bringToFront').catch(() => {});
       }
     } catch {}
-    await cdp.send('Page.bringToFront').catch(() => {});
     await sleep(500);
     return (await evaluate(cdp, 'document.visibilityState')) === 'visible';
   } catch {
@@ -1603,6 +1600,7 @@ async function cmdText(args) {
 async function cmdShot(args) {
   const { cdp } = await connectCurrent(args);
   try {
+    await ensurePageVisible(cdp);
     const res = await cdp.send('Page.captureScreenshot', { format: 'png' });
     const out = args.out || path.join(process.cwd(), `zhaopin-${Date.now()}.png`);
     fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
@@ -3033,6 +3031,7 @@ async function imClickRow(cdp, index) {
     return { x: Math.round(b.left + 120), y: Math.round(b.top + Math.min(b.height / 2, 20)) };
   })()`, 10000);
   if (!pos) return { ok: false };
+  await ensurePageVisible(cdp);
   await sleep(600);
   await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
@@ -3651,7 +3650,7 @@ async function cmdIm(args) {
 /* 简历下载：右侧姓名 → 存至本地 → 选 pdf → 保存 */
 
 async function clickXY(cdp, x, y) {
-  await cdp.send('Page.bringToFront').catch(() => {});
+  await ensurePageVisible(cdp);
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 }).catch(() => {});
   await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });

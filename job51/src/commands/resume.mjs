@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { clickAt } from '../lib/chat-dom.mjs';
+import { clickAt, ensureVisible } from '../lib/chat-dom.mjs';
 import { openRow, readPanel, closeResumePanel, headerMatchesName } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
@@ -50,6 +50,7 @@ export async function resumePdf(args, { ctx }) {
   }
 
   let saveRect = null;
+  await ensureVisible(ctx);
   for (let attempt = 0; attempt < 3 && !saveRect; attempt++) {
     const box = await ctx.ev(`(() => {
       const c = document.querySelector('.con-ehire');
