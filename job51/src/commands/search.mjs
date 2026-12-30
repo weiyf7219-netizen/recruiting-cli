@@ -17,7 +17,7 @@ export function humanSearch(data) {
     ? `第 ${data.pages[0].page}–${data.pages[data.pages.length - 1].page} 页（共 ${data.pages.length} 页）`
     : `第 ${data.page || 1} 页`;
   const lines = [
-    `前程搜索「${data.keyword}」${range}：${data.count} 条（每页 ${data.pageSize || '-'}，总计 ${data.total == null ? '-' : data.total}）`,
+    `前程搜索「${data.keyword || ''}」${data.position ? `（职位范围：${data.position}）` : ''}${range}：${data.count} 条（每页 ${data.pageSize || '-'}，总计 ${data.total == null ? '-' : data.total}）`,
   ];
   for (const h of data.hits || []) {
     lines.push(`#${h.index} ${h.page && data.pages && data.pages.length > 1 ? `[p${h.page}] ` : ''}${h.name || ''} ${h.job || ''} ${h.company || ''} ${h.meta || ''}`.trim());
@@ -42,7 +42,7 @@ async function fetchPage(port, builtSpec, pageNo) {
   const pageSize = Number(result.pageSize) || 50;
   const total = result.total == null ? null : Number(result.total);
   const hasMore = total == null ? hits.length >= pageSize : pageNo * pageSize < total;
-  return { page: pageNo, hits, pageSize, total, hasMore };
+  return { page: pageNo, hits, pageSize, total, hasMore, jobId: result.jobId || '', jobName: result.jobName || '' };
 }
 
 export async function search(rawArgs, { json = false } = {}) {
@@ -51,9 +51,6 @@ export async function search(rawArgs, { json = false } = {}) {
     parsed = parseSearchArgs(rawArgs);
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e), 2);
-  }
-  if (parsed.position) {
-    fail('job51 search 当前使用搜索页引擎，不支持 --position；请改用关键词搜索，或直接使用官方 51job search --position <职位名> --json', 2);
   }
   let built;
   try {
@@ -73,6 +70,9 @@ export async function search(rawArgs, { json = false } = {}) {
     const data = {
       platform: '51job',
       keyword: parsed.keyword || '',
+      position: parsed.position || '',
+      jobId: one.jobId || '',
+      jobName: one.jobName || '',
       page: startPage,
       pageSize: one.pageSize,
       count: one.hits.length,
@@ -92,6 +92,8 @@ export async function search(rawArgs, { json = false } = {}) {
   let total = null;
   let hasMore = false;
   let pagesFetched = 0;
+  let jobId = '';
+  let jobName = '';
   for (let i = 0; i < pagesCount; i += 1) {
     const pageNo = startPage + i;
     const one = await fetchPage(port, built.spec, pageNo);
@@ -99,14 +101,19 @@ export async function search(rawArgs, { json = false } = {}) {
     pageSize = one.pageSize;
     total = one.total;
     hasMore = one.hasMore;
+    if (!jobId) jobId = one.jobId || '';
+    if (!jobName) jobName = one.jobName || '';
     for (const h of one.hits) allHits.push({ ...h, page: one.page });
-    pageMetas.push({ page: pageNo, count: one.hits.length, total: one.total, hasMore: one.hasMore });
+    pageMetas.push({ page: pageNo, count: one.hits.length, total: one.total, hasMore: one.hasMore, jobId: one.jobId || '', jobName: one.jobName || '' });
     if (one.hits.length === 0 || !one.hasMore) break;
   }
 
   const data = {
     platform: '51job',
     keyword: parsed.keyword || '',
+    position: parsed.position || '',
+    jobId,
+    jobName,
     page: startPage,
     pageCount: pagesFetched,
     pageSize,

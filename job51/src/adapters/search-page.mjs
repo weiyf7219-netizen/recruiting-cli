@@ -211,6 +211,54 @@ async function runInPage(spec) {
   for (const k of Object.keys(arrayDefaults)) fd[k] = arrayDefaults[k];
   fd.degreeCheck = {};
 
+  // 1.5) 职位范围（--position <岗位名 | jobId>）
+  // 页面自身的选择动作是 jcf.jobDrawerChange(job, {shouldSearch:false})：写 selectJob + formData.lastSearchJobid/Name；
+  // 传 shouldSearch:false 避免与下面统一触发的 searchClick 重复。
+  if (spec.position) {
+    const want = String(spec.position).trim();
+    let jobs = (jcf.topJobList || []).slice();
+    if (typeof jcf.openSelectJobDropdown !== 'undefined') {
+      try {
+        jcf.openSelectJobDropdown = true;
+        await sleep(600);
+        let dd = null;
+        const walkDd = (c) => {
+          if (!c || dd) return;
+          if (c.$options && c.$options.name === 'EhFilterSelectJobDropdown') { dd = c; return; }
+          for (const ch of (c.$children || [])) walkDd(ch);
+        };
+        walkDd(vm);
+        if (dd && dd.$data) {
+          for (const k of ['matchJobList', 'myJobList', 'companyJobList']) {
+            if (Array.isArray(dd.$data[k])) jobs.push(...dd.$data[k]);
+          }
+        }
+        jcf.openSelectJobDropdown = false;
+      } catch { try { jcf.openSelectJobDropdown = false; } catch {} }
+    }
+    const seenJ = new Set();
+    const all = jobs.filter((j) => {
+      const id = String((j && j.jobid) || '');
+      if (!id || seenJ.has(id)) return false;
+      seenJ.add(id);
+      return true;
+    });
+    const hit = all.find((j) => String(j.jobid) === want)
+      || all.find((j) => String(j.jobname || '') === want)
+      || all.find((j) => String(j.jobname || '').includes(want));
+    if (!hit) {
+      return JSON.stringify({
+        ok: false,
+        code: 'POSITION_NOT_FOUND',
+        message: `未找到职位范围「${want}」；可选：${all.map((j) => `${j.jobname}(${j.jobid})`).join('、')}`,
+      });
+    }
+    if (typeof jcf.jobDrawerChange !== 'function') {
+      return JSON.stringify({ ok: false, code: 'SEARCH_VM_NOT_FOUND', message: '搜索页缺少 jobDrawerChange，无法设置职位范围' });
+    }
+    jcf.jobDrawerChange({ ...hit }, { shouldSearch: false });
+  }
+
   // 2) 写入本次筛选
   const f = spec.filters || {};
   fd.keyword = spec.keyword || '';
@@ -326,6 +374,8 @@ async function runInPage(spec) {
     total: Number(vm.total) || total,
     pageSize: Number(vm.form && vm.form.page_size) || pageSize,
     page: pageNo,
+    jobId: (jcf.selectJob && jcf.selectJob.jobid) || '',
+    jobName: (jcf.selectJob && jcf.selectJob.jobname) || '',
   });
 }
 

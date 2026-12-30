@@ -148,3 +148,19 @@ test('job51 search: 博士走页面学历区间 8-99；未传活跃度时标注�
 test('job51 search: 缺少关键词抛错', () => {
   assert.throws(() => buildSearchRequest({ keyword: '', filters: { city: '深圳' } }), /需要关键词/);
 });
+
+test('job51 search: --position 进入 spec/appliedFilters，必须配合关键词', () => {
+  const built = buildSearchRequest({ keyword: 'FPGA', position: 'FPGA工程师(J10329)', filters: { city: '深圳' } });
+  assert.equal(built.spec.position, 'FPGA工程师(J10329)');
+  assert.equal(built.appliedFilters.position, 'FPGA工程师(J10329)');
+  assert.deepEqual(built.spec.filters.city, ['深圳']);
+
+  const byId = buildSearchRequest({ keyword: '审计', position: '173721185' });
+  assert.equal(byId.spec.position, '173721185');
+
+  const noPos = buildSearchRequest({ keyword: 'x' });
+  assert.equal(noPos.spec.position, undefined);
+  assert.equal(noPos.appliedFilters.position, undefined);
+
+  assert.throws(() => buildSearchRequest({ keyword: '', position: 'FPGA工程师(J10329)' }), /需要关键词/);
+});

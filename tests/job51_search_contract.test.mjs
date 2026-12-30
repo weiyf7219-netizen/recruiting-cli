@@ -92,7 +92,8 @@ test('job51 help/capabilities 暴露新的搜索契约', () => {
   for (const token of ['--city', '--edu', '--exp', '--age', '--active', '--school', '--gender', '--status', '--page', '--json']) {
     assert.match(help.stdout, new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
-  assert.match(help.stdout, /暂不支持 --position/);
+  assert.match(help.stdout, /--position/);
+  assert.match(help.stdout, /职位范围/);
   assert.match(help.stdout, /完整 50 条/);
 });
 
@@ -108,10 +109,6 @@ test('job51 search: 参数错误在连接浏览器前以退出码 2 失败', () 
   const badActive = runJob51(['search', '关键词', '--active', '今日活跃', '--json']);
   assert.equal(badActive.status, 2);
   assert.match(badActive.stderr, /--active 取值无效.*平台可选/);
-
-  const position = runJob51(['search', '关键词', '--position', '某岗位', '--json']);
-  assert.equal(position.status, 2);
-  assert.match(position.stderr, /不支持 --position/);
 });
 
 test('job51 search: 每次搜索前重置经验/学历等筛选字段，避免跨次残留', () => {

@@ -22,7 +22,7 @@ npm link                    # 之后可直接敲 job51
 
 | 命令 | 作用 | 读写 | 状态 |
 |---|---|---|---|
-| `search "<关键词>" [筛选参数] [--page N] [--pages N]` | 通过官方登录态直接操作人才搜索页 Vue 状态：每次调用先重置页面筛选与职位范围，再写入本次筛选并触发搜索；从 Vue `itemsForShow` 读取完整一页（50 条）。page 1 与 page N 输出同一结构（含 `platform`/`platformCandidateId`/`resumeId`/`education`/`work` 等）。`--edu/--exp/--age/--active/--school/--gender/--status` 自动识别计划写法；无精确档位的经验/年龄区间跳过并提示本地硬筛；`--salary` 不传给平台并提示本地硬筛；暂不支持 `--position`；`--pages N` 一次顺序读 N 页（每页受本地节流 20–35s/次） | 只读 | 已实现 |
+| `search "<关键词>" [筛选参数] [--page N] [--pages N] [--position 岗位名|jobId]` | 通过官方登录态直接操作人才搜索页 Vue 状态：每次调用先重置页面筛选与职位范围，再写入本次筛选并触发搜索；从 Vue `itemsForShow` 读取完整一页（50 条）。page 1 与 page N 输出同一结构（含 `platform`/`platformCandidateId`/`resumeId`/`education`/`work` 等）。`--edu/--exp/--age/--active/--school/--gender/--status` 自动识别计划写法；无精确档位的经验/年龄区间跳过并提示本地硬筛；`--salary` 不传给平台并提示本地硬筛；`--position <岗位名|jobId>` 配合关键词使用，先按在招岗位设定职位范围（从页面在招岗位弹框列表按 jobId/岗位名匹配，找不到报错并列出可选）；输出含 `jobId`/`jobName`；`--pages N` 一次顺序读 N 页（每页受本地节流 20–35s/次） | 只读 | 已实现 |
 | `inbox count` | 新招呼 / 已读未回 / 会话行数 | 只读 | 已实现 |
 | `inbox next` | 打开第一条未读聊天会话，返回正文（跳过已读/平台推荐；`--dry-run` 只看不点） | **打开即已读** | 已实现 |
 | `inbox status` | 全部会话里的未读角标行/条数 + 已读未回 + 平台推荐行数 | 只读 | 已实现 |

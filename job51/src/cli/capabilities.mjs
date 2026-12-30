@@ -14,7 +14,7 @@ export function buildCapabilities(version) {
     },
     commands: {
       preflight: { write: false, browser: true, note: '端口 + 标签页' },
-      search: { write: false, browser: true, note: '通过官方登录态直接操作人才搜索页：重置筛选/职位范围 → 写入本次筛选 → 触发搜索 → 从 Vue itemsForShow 读取完整一页（50 条）；page 1 与 page N 同一输出结构（含 platform/platformCandidateId/resumeId）；--pages N 顺序读 N 页（每页受本地节流 20–35s/次）；--edu/--exp/--age/--active/--school/--gender/--status 自动归一化，无法精确表达的区间跳过并提示本地硬筛；暂不支持 --position' },
+      search: { write: false, browser: true, note: '通过官方登录态直接操作人才搜索页：重置筛选/职位范围 → 写入本次筛选 → 触发搜索 → 从 Vue itemsForShow 读取完整一页（50 条）；page 1 与 page N 同一输出结构（含 platform/platformCandidateId/resumeId）；--pages N 顺序读 N 页（每页受本地节流 20–35s/次）；--edu/--exp/--age/--active/--school/--gender/--status 自动归一化，无法精确表达的区间跳过并提示本地硬筛；--position <岗位名|jobId> 配合关键词先按在招岗位设定职位范围（找不到报错并列出可选）；输出含 jobId/jobName' },
       'inbox count': { write: false, browser: true },
       'inbox status': { write: false, browser: true },
       'inbox list': { write: false, browser: true, note: '全部职位+全部分类下的全部会话行（含已读，优先读聊天页 Vue 会话列表）；--unread 只看未读聊天行；--max-rows 限制行数；不打开、不标已读' },

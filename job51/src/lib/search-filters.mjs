@@ -306,12 +306,13 @@ export function parseSearchArgs(rawArgs = []) {
  *  active -> 页面 code  school -> code 数组  gender/status -> 页面 code
  *  city/residence/industry/workIndustry/func/workFunc -> 原始名称数组，由页面按页面字典解析
  */
-export function buildSearchRequest({ keyword = '', page = 1, filters = {} } = {}) {
+export function buildSearchRequest({ keyword = '', page = 1, filters = {}, position } = {}) {
   const warnings = [];
   const specFilters = {};
   const appliedFilters = {};
+  const jobScope = position == null ? '' : String(position).trim();
 
-  if (!keyword) throw new Error('51job search 需要关键词（或使用 51job search --position）');
+  if (!keyword) throw new Error('51job search 需要关键词（--position 只用于限定职位范围，不能单独使用）');
 
   if (filters.city !== undefined) {
     const tokens = splitTokens(filters.city);
@@ -400,8 +401,8 @@ export function buildSearchRequest({ keyword = '', page = 1, filters = {} } = {}
   }
 
   return {
-    spec: { keyword, page, filters: specFilters },
-    appliedFilters,
+    spec: { keyword, page, filters: specFilters, position: jobScope || undefined },
+    appliedFilters: jobScope ? { ...appliedFilters, position: jobScope } : appliedFilters,
     warnings,
   };
 }

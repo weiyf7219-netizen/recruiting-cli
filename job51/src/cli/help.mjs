@@ -10,8 +10,9 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
   search "<关键词>" [--city 城市] [--residence 居住地] [--edu 学历] [--exp 经验] [--age 年龄]
                     [--active 活跃度] [--school 学校性质] [--gender 性别] [--status 求职状态]
                     [--industry 行业] [--func 职能] [--work-industry 行业] [--work-func 职能]
-                    [--page N] [--pages N] [--json]
+                    [--page N] [--pages N] [--position 岗位名|jobId] [--json]
                          固定按关键词搜索；每次调用先重置页面筛选与职位范围；每页返回完整 50 条
+                         --position 先按在招岗位设定职位范围（需配合关键词；按岗位名或 jobId 匹配，找不到时报错并列出可选岗位）
                          page 1 与后续页输出同一结构（含 platform / platformCandidateId / resumeId /
                          education / work 等字段）
                          --edu/--exp/--age/--active/--school/--gender/--status 自动识别计划写法
@@ -19,7 +20,6 @@ export const HELP = `job51 — 前程无忧「人才沟通」执行器（官方 
                          --exp/--age 无精确档位时自动跳过并在 stderr 提示本地硬筛
                          --salary 页面为固定档位，不传给平台，提示本地硬筛
                          --pages N 一次顺序读取 N 页（每页受本地节流 20–35s/次），到达末页/空页自动停
-                         暂不支持 --position（请用关键词搜索，或直接 51job search --position）
 
 人才沟通（逐人闭环；打开会话即已读，不可逆）
   inbox count            未读 / 已读未回 / 会话行数
