@@ -8,12 +8,11 @@
  * 口径：队列只认「角标 > 0 的会话」。平台推荐（cid 以 talent 结尾）没有角标，不归本命令。
  */
 import { openChat } from '../core/cdp.mjs';
-import { readState, collectRows } from '../lib/chat-dom.mjs';
-import { openRow, readPanel, headerMatchesName } from '../lib/conversation.mjs';
+import { readState, collectRows, findVueRowByCid } from '../lib/chat-dom.mjs';
+import { openRow, waitPanelForTarget } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
 const MAX_CHARS = 1500;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function count(args, { port }) {
   const ctx = await openChat(port);
@@ -122,17 +121,13 @@ export function resolveOpenTarget(rows, { name = null, cid = null } = {}) {
 }
 
 async function readMatchedPanel(ctx, target) {
-  const matches = (p) => {
-    if (!p || !p.header) return false;
-    if (target.name === '-') return true;
-    if (target.cid && p.selectedCid && p.selectedCid === target.cid) return true;
-    return headerMatchesName(p.header, target.name) || (!!target.alias && headerMatchesName(p.header, target.alias));
-  };
-  let panel = await readPanel(ctx);
-  if (matches(panel)) return { matched: true, panel };
-  await sleep(1200);
-  panel = await readPanel(ctx);
-  return { matched: matches(panel), panel };
+  let res = await waitPanelForTarget(ctx, { cid: target.cid, name: target.name });
+  if (res.matched) return res;
+  // 兜底：慢加载/虚拟列表重渲染时再点一次，再等面板切过来
+  const again = await openRow(ctx, target.cid);
+  if (!again.ok) return res;
+  res = await waitPanelForTarget(ctx, { cid: target.cid, name: target.name, tries: 8, stepMs: 400 });
+  return res;
 }
 
 export async function next(args, { port }) {
@@ -188,14 +183,22 @@ export async function open(args, { port }) {
   if (!args.name && !args.cid) fail('需要 --name <姓名> 或 --cid <会话ID>', 2);
   const ctx = await openChat(port);
   try {
-    const rows = await collectRows(ctx, { maxRounds: args.maxRounds, maxRows: args.maxRows });
-    const resolved = resolveOpenTarget(rows, { name: args.name, cid: args.cid });
-    if (!resolved.ok) {
-      if (resolved.error === 'name_not_found') fail(resolved.message, 1);
-      if (resolved.error === 'name_ambiguous') fail(resolved.message, 2);
-      return { ok: false, opened: 0, error: resolved.error, target: resolved.target };
+    let target = null;
+    // 快速路径：带 --cid 时直接读当前 Vue 会话列表（不切 tab、不滚动、不全量采集）
+    if (args.cid) {
+      const quick = await findVueRowByCid(ctx, String(args.cid)).catch(() => null);
+      if (quick) target = quick;
     }
-    const target = resolved.target;
+    if (!target) {
+      const rows = await collectRows(ctx, { maxRounds: args.maxRounds, maxRows: args.maxRows });
+      const resolved = resolveOpenTarget(rows, { name: args.name, cid: args.cid });
+      if (!resolved.ok) {
+        if (resolved.error === 'name_not_found') fail(resolved.message, 1);
+        if (resolved.error === 'name_ambiguous') fail(resolved.message, 2);
+        return { ok: false, opened: 0, error: resolved.error, target: resolved.target };
+      }
+      target = resolved.target;
+    }
 
     if (args.dryRun) return { ok: true, opened: 0, dryRun: true, target };
 

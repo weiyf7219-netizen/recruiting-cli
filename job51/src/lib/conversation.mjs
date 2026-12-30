@@ -46,6 +46,23 @@ export async function findRowCoords(ctx, cid) {
     return await probe();
   };
 
+  if (info && info.idx >= 0 && info.count > 0) {
+    // 虚拟列表自带按索引跳转：直接定位到目标行，避免逐屏滚动
+    const jumped = await ctx.ev(`(() => {
+      const el = document.querySelector('.conversation-list');
+      const vm = el && el.__vue__;
+      if (!vm || typeof vm.scrollToIndex !== 'function') return false;
+      try { vm.scrollToIndex(${Number(info.idx) || 0}); return true; } catch (e) { return false; }
+    })()`);
+    if (jumped) {
+      for (let i = 0; i < 6; i++) {
+        await sleep(200);
+        pos = await probe();
+        if (pos) return pos;
+      }
+    }
+  }
+
   if (info && info.scrollH > 0 && info.idx >= 0 && info.count > 0) {
     const base = (info.idx / info.count) * info.scrollH;
     const offsets = [0, -info.clientH * 0.5, info.clientH * 0.5, -info.clientH, info.clientH, -info.clientH * 2, info.clientH * 2];
@@ -100,6 +117,27 @@ export async function openRow(ctx, cid) {
   await clickAt(ctx, c.x, c.y);
   await sleep(1900);
   return { ok: true };
+}
+
+/**
+ * 点击后等右侧面板切到目标会话（虚拟列表/网络慢时内容可能仍是上一位），避免读到串档简历
+ * 返回 { matched, panel }
+ */
+export async function waitPanelForTarget(ctx, { cid = null, name = null, tries = 10, stepMs = 400 } = {}) {
+  const targetCid = cid ? String(cid) : null;
+  const matches = (p) => {
+    if (!p || !p.header) return false;
+    if (targetCid && p.selectedCid && p.selectedCid === targetCid) return true;
+    if (name && headerMatchesName(p.header, name)) return true;
+    return false;
+  };
+  let panel = await readPanel(ctx);
+  for (let i = 0; i < tries; i++) {
+    if (matches(panel)) return { matched: true, panel };
+    await sleep(stepMs);
+    panel = await readPanel(ctx);
+  }
+  return { matched: matches(panel), panel };
 }
 
 export async function readPanel(ctx) {

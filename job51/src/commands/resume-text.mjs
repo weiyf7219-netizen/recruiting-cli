@@ -5,7 +5,7 @@
  * baseinfo-container + otherinfo 的 innerText。读前关闭残留面板，读后关闭面板。
  */
 import { clickAt } from '../lib/chat-dom.mjs';
-import { openRow, readPanel, closeResumePanel, headerMatchesName } from '../lib/conversation.mjs';
+import { openRow, readPanel, closeResumePanel, headerMatchesName, waitPanelForTarget } from '../lib/conversation.mjs';
 import { fail } from '../cli/output.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -63,12 +63,23 @@ async function extractText(ctx) {
 }
 
 export async function resumeText(args, { ctx }) {
+  let panel;
   if (args.cid) {
     const hit = await openRow(ctx, String(args.cid));
     if (!hit.ok) fail(`打不开会话 ${args.cid}（${hit.reason}）`, 3);
+    // 等右侧面板真的切到目标会话，避免网络/虚拟列表慢时读到上一位的简历
+    let res = await waitPanelForTarget(ctx, { cid: String(args.cid), name: args.name || null });
+    if (!res.matched) {
+      const again = await openRow(ctx, String(args.cid));
+      if (again.ok) res = await waitPanelForTarget(ctx, { cid: String(args.cid), name: args.name || null, tries: 10, stepMs: 400 });
+    }
+    if (!res.matched) {
+      fail(`打开会话 ${args.cid} 后面板未切到目标（当前：${(res.panel && res.panel.header) || '-'}）`, 3);
+    }
+    panel = res.panel;
+  } else {
+    panel = await readPanel(ctx);
   }
-
-  const panel = await readPanel(ctx);
   if (!panel.header) fail('当前没有打开的会话。先跑 job51 inbox next / inbox open，或传 --cid', 2);
   const cidMatched = !!(args.cid && panel.selectedCid && panel.selectedCid === String(args.cid));
   if (args.name && !headerMatchesName(panel.header, args.name) && !cidMatched) {

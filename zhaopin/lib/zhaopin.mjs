@@ -49,6 +49,7 @@ import {
   createImListAccumulator,
   dedupeImRows,
   mapImVirtualRows,
+  matchImRows,
   mergeImVirtualWithDom,
   selectImListRows,
   sliceImListWindow,
@@ -119,6 +120,7 @@ function parseArgs(argv) {
     else if (a === '--index') args.index = Number(argv[++i]);
     else if (a === '--indices') args.indices = argv[++i];
     else if (a === '--name') args.name = argv[++i];
+    else if (a === '--candidate-id') args.candidateId = argv[++i];
     else if (a === '--url') args.url = argv[++i];
     else if (a === '--limit') {
       const raw = argv[++i];
@@ -1333,10 +1335,12 @@ function printHelp() {
                                          --offset 按结果偏移续采（配合 meta.nextOffset/hasMore）；meta.complete=false 或 stopReason=incomplete 表示完整性校验未通过；
                                          --unread 筛选会保留在页面上，方便后续 im next 处理未读；不打开会话
   node zhaopin.mjs im next [--dry-run] [--json|--envelope]    打开第一条未读会话并读正文（打开即已读）
-  node zhaopin.mjs im open --name <姓名> | --index N [--dry-run] [--json|--envelope]
-                                         指定会话打开（同名用 --index 消歧；打开即已读）
-  node zhaopin.mjs resume --out <path.pdf> [--name 姓名 | --index N]
-                                         下载会话里的在线简历 PDF（弹层内先点电话旁「查看详情」，再「存至本地」）
+  node zhaopin.mjs im open --name <姓名> | --candidate-id <ID> | --index N [--dry-run] [--json|--envelope]
+                                         指定会话打开（--candidate-id 优先（来自 im list 的 candidateId，稳定不重名）；--name 先查当前屏，未命中用虚拟列表索引直跳；同名用 --candidate-id/--index 消歧；打开即已读）
+  node zhaopin.mjs im detail --name <姓名> | --candidate-id <ID> | --index N [--max-chars N] [--json|--envelope]
+                                         打开会话后点开「查看详情」弹层并返回完整在线简历文本（不下载 PDF）
+  node zhaopin.mjs resume --out <path.pdf> [--name 姓名 | --candidate-id ID | --index N]
+                                         下载会话里的在线简历 PDF（--name 自动滚动查找；弹层内先点电话旁「查看详情」，再「存至本地」）
   node zhaopin.mjs text [--out f]        导出当前页可见文字（含 iframe）
   node zhaopin.mjs shot [--out f]        截图当前页
   node zhaopin.mjs greet --index N --name <姓名片段> [--confirm]
@@ -3022,7 +3026,75 @@ async function imState(cdp) {
   })()`, 20000);
 }
 
-async function imClickRow(cdp, index) {
+/** 虚拟列表按索引跳转（不逐屏滚）；页面没有该 API 时返回 false */
+async function jumpImVirtualListToIndex(cdp, index) {
+  const idx = Number(index);
+  if (!Number.isInteger(idx) || idx < 0) return false;
+  const ok = await evaluate(cdp, `(() => {
+    const el = document.querySelector('.im-session-list__virtual');
+    if (!el) return false;
+    const vm = el.__vue__ || (el.firstElementChild && el.firstElementChild.__vue__);
+    if (!vm || typeof vm.scrollToIndex !== 'function') return false;
+    try { vm.scrollToIndex(${idx}); return true; } catch (e) { return false; }
+  })()`, 10000).catch(() => false);
+  if (!ok) return false;
+  await sleep(450);
+  return true;
+}
+
+/**
+ * 按 candidateId（稳定 ID，优先）或姓名定位会话。
+ * 1) 当前可见 DOM；2) virtual-list dataSources 拿索引 → scrollToIndex 直跳；3) 回退逐屏滚动。
+ */
+async function findImTarget(cdp, { name = '', candidateId = '' } = {}, { maxScrolls = 120 } = {}) {
+  const pick = (rows) => matchImRows(rows, { name, candidateId });
+  const hasId = !!(candidateId && String(candidateId).trim());
+  const hasName = !!(name && String(name).trim());
+  if (!hasId && !hasName) return { target: null, matches: [], scrolls: 0, mode: 'empty' };
+
+  let st = await imState(cdp);
+  let matches = pick(st.items);
+  if (matches.length) return { target: matches[0], matches, scrolls: 0, mode: 'dom' };
+
+  // virtual-list dataSources 里有完整已加载列表 → 直接按索引跳
+  const virt = await readImVirtualList(cdp).catch(() => null);
+  if (virt && virt.found && (virt.items || []).length) {
+    const vMatches = pick(virt.items);
+    if (vMatches.length) {
+      const idx = Number(vMatches[0].index);
+      if (Number.isInteger(idx) && idx >= 0 && await jumpImVirtualListToIndex(cdp, idx)) {
+        st = await imState(cdp);
+        matches = pick(st.items);
+        if (matches.length) return { target: matches[0], matches, scrolls: 1, mode: 'virtual-jump' };
+      }
+    }
+  }
+
+  // 回退：从顶逐屏滚动（dataSources 不可用或目标尚未加载时）
+  await setImScrollTop(cdp, 0);
+  await sleep(450);
+  for (let scroll = 0; scroll < maxScrolls; scroll += 1) {
+    st = await imState(cdp);
+    matches = pick(st.items);
+    if (matches.length) return { target: matches[0], matches, scrolls: scroll, mode: 'scroll' };
+    const ss = await readImScrollState(cdp);
+    if (!ss) throw new Error('未找到智联聊天列表滚动容器');
+    if (ss.atBottom) {
+      await sleep(500);
+      st = await imState(cdp);
+      matches = pick(st.items);
+      if (matches.length) return { target: matches[0], matches, scrolls: scroll, mode: 'scroll' };
+      break;
+    }
+    const before = await readImDomSignature(cdp);
+    const step = Math.max(100, Math.floor(ss.clientHeight * 0.7));
+    await scrollImBy(cdp, step);
+    await waitImDomSettled(cdp, before, 1200);
+  }
+  return { target: null, matches: [], scrolls: maxScrolls, mode: 'scroll' };
+}
+
+async function imClickRow(cdp, index, expectedName = '') {
   const pos = await evaluate(cdp, `(() => {
     const r = ${IM_ROWS}[${index}];
     if (!r) return null;
@@ -3031,12 +3103,34 @@ async function imClickRow(cdp, index) {
     return { x: Math.round(b.left + 120), y: Math.round(b.top + Math.min(b.height / 2, 20)) };
   })()`, 10000);
   if (!pos) return { ok: false };
+  const domClicked = await evaluate(cdp, `(() => {
+    const r = ${IM_ROWS}[${index}];
+    if (!r) return false;
+    const item = r.querySelector('.im-session-item') || r;
+    const title = item.querySelector('.im-session-item__name-title') || item;
+    title.click();
+    return true;
+  })()`, 10000).catch(() => false);
+  if (domClicked) {
+    await sleep(700);
+    if (!expectedName) {
+      await sleep(500);
+      return { ok: true, mode: 'dom' };
+    }
+    for (let i = 0; i < 10; i += 1) {
+      const rd = await imRead(cdp).catch(() => null);
+      if (rd && ((rd.name || '').includes(expectedName) || (rd.aside || '').includes(expectedName))) {
+        return { ok: true, mode: 'dom' };
+      }
+      await sleep(250);
+    }
+  }
   await ensurePageVisible(cdp);
-  await sleep(600);
+  await sleep(500);
   await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
   await sleep(2000);
-  return { ok: true };
+  return { ok: true, mode: 'coordinate' };
 }
 
 async function imRead(cdp) {
@@ -3051,6 +3145,32 @@ async function imRead(cdp) {
       text: tl ? (tl.innerText || '').trim() : '',
     };
   })()`, 20000);
+}
+
+async function ensureImResumeModal(cdp) {
+  if (await evaluate(cdp, `!!document.querySelector('.new-shortcut-resume__modal')`, 5000).catch(() => false)) return true;
+  const clicked = await evaluate(cdp, `(() => {
+    const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const btn = [...document.querySelectorAll('.hover-resume-footer__button')].find((e) => n(e.innerText) === '查看详情')
+      || [...document.querySelectorAll('button,[role="button"]')].find((e) => n(e.innerText) === '查看详情');
+    if (btn) { btn.click(); return 'detail'; }
+    const name = document.querySelector('.im-session-detail__three-aside .new-resume-basic__name');
+    if (name) { name.click(); return 'name'; }
+    return '';
+  })()`, 10000).catch(() => '');
+  if (clicked && await waitOk(cdp, `!!document.querySelector('.new-shortcut-resume__modal')`, 20, 350)) return true;
+  const pos = await evaluate(cdp, `(() => {
+    const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+    const el = [...document.querySelectorAll('.hover-resume-footer__button')].find((e) => n(e.innerText) === '查看详情')
+      || document.querySelector('.im-session-detail__three-aside .new-resume-basic__name');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`, 10000).catch(() => null);
+  if (!pos) return false;
+  await clickXY(cdp, pos.x, pos.y);
+  return await waitOk(cdp, `!!document.querySelector('.new-shortcut-resume__modal')`, 20, 350);
 }
 
 async function cmdImStatus(args) {
@@ -3547,7 +3667,7 @@ async function cmdImList(args) {
 
 async function imOpenAndRead(cdp, target, args) {
   if (args.dryRun) return { dryRun: true, target };
-  const hit = await imClickRow(cdp, target.index);
+  const hit = await imClickRow(cdp, target.index, target.name || '');
   if (!hit.ok) throw new Error(`会话行未找到：#${target.index}`);
   const max = args.maxChars || 2000;
   let rd = await imRead(cdp);
@@ -3611,28 +3731,87 @@ async function cmdImNext(args) {
   }
 }
 
+async function resolveImTargetFromArgs(cdp, args, usage) {
+  if (Number.isInteger(args.index)) {
+    const st = await imState(cdp);
+    const t = st.items[args.index] || null;
+    if (!t) throw new Error(`没有第 ${args.index} 行（共 ${st.rows} 行）`);
+    return t;
+  }
+  if (args.name || args.candidateId) {
+    const found = await findImTarget(cdp, { name: args.name || '', candidateId: args.candidateId || '' });
+    if (!found.target) {
+      const label = args.candidateId || args.name;
+      throw new Error(`没找到「${label}」（已滚完整个聊天列表未找到）`);
+    }
+    if (!args.candidateId && found.matches.length > 1) {
+      throw new Error(`「${args.name}」匹配 ${found.matches.length} 个会话，请用 --index 或 --candidate-id：\n` + found.matches.map((r) => `  #${r.index} ${r.name} ${r.job} ${r.candidateId || ''}`.trimEnd()).join('\n'));
+    }
+    return found.target;
+  }
+  throw new Error(usage);
+}
+
 async function cmdImOpen(args) {
   const { cdp } = await connectCurrent(args);
   try {
     await ensureImPage(cdp);
-    const st = await imState(cdp);
-    let target = null;
-    if (Number.isInteger(args.index)) {
-      target = st.items[args.index] || null;
-      if (!target) throw new Error(`没有第 ${args.index} 行（共 ${st.rows} 行）`);
-    } else if (args.name) {
-      const exact = st.items.filter((r) => r.name === args.name);
-      const loose = exact.length ? exact : st.items.filter((r) => (r.name || '').includes(args.name));
-      if (!loose.length) throw new Error(`没找到「${args.name}」。当前有：${st.items.slice(0, 8).map((r) => r.name).join('、')}`);
-      if (loose.length > 1) throw new Error(`「${args.name}」匹配 ${loose.length} 个会话，请用 --index：\n` + loose.map((r) => `  #${r.index} ${r.name} ${r.job}`).join('\n'));
-      target = loose[0];
-    } else {
-      throw new Error('用法: zhaopin im open --name <姓名> | --index N [--dry-run] [--json]');
-    }
+    const target = await resolveImTargetFromArgs(cdp, args, '用法: zhaopin im open --name <姓名> | --candidate-id <ID> | --index N [--dry-run] [--json]');
     const d = await imOpenAndRead(cdp, target, args);
     if (args.json || args.envelope) emitJson(args, 'im open', d, { total: 1, hasMore: false, stopReason: 'single' });
     else printImResult(d);
     return d;
+  } finally {
+    cdp.close();
+  }
+}
+
+async function cmdImDetail(args) {
+  if (!args.name && !args.candidateId && !Number.isInteger(args.index)) {
+    throw new Error('用法: zhaopin im detail --name <姓名> | --candidate-id <ID> | --index N [--max-chars N] [--json|--envelope]');
+  }
+  const { cdp } = await connectCurrent(args);
+  try {
+    await ensureImPage(cdp);
+    const target = await resolveImTargetFromArgs(cdp, args, '用法: zhaopin im detail --name <姓名> | --candidate-id <ID> | --index N');
+    const hit = await imClickRow(cdp, target.index, target.name || '');
+    if (!hit.ok) throw new Error(`会话行未找到：#${target.index}`);
+    const max = args.maxChars || 4000;
+    const rd = await imRead(cdp);
+    const opened = await ensureImResumeModal(cdp);
+    if (!opened) throw new Error('没能打开「查看详情」简历弹层');
+    // 弹层刚打开时内容可能还没渲染完，轮询等文本
+    let modalText = '';
+    for (let i = 0; i < 20; i += 1) {
+      modalText = await evaluate(cdp, `(() => {
+        const m = document.querySelector('.new-shortcut-resume__modal');
+        return m ? (m.innerText || '').trim() : '';
+      })()`, 20000).catch(() => '');
+      if (modalText) break;
+      await sleep(300);
+    }
+    const data = {
+      target,
+      name: rd.name || target.name,
+      nameMatched: !target.name || !rd.name || rd.name.includes(target.name),
+      text: modalText.slice(0, max),
+      truncated: modalText.length > max,
+      aside: (rd.aside || '').slice(0, 1200),
+      chat: (rd.text || '').slice(0, max),
+    };
+    if (args.json || args.envelope) {
+      emitJson(args, 'im detail', data, { total: 1, hasMore: false, stopReason: 'single' });
+    } else {
+      console.log(`已打开：#${target.index} ${target.name}（${target.job}）`);
+      console.log(`标题匹配：${data.nameMatched ? '是' : '否（' + data.name + '）'}`);
+      console.log('--- 在线简历（查看详情弹层）');
+      console.log(data.text || '(弹层没有读到文本)');
+      if (data.aside) {
+        console.log('--- 右侧（节选）');
+        console.log(data.aside.slice(0, 400));
+      }
+    }
+    return data;
   } finally {
     cdp.close();
   }
@@ -3644,7 +3823,8 @@ async function cmdIm(args) {
   if (sub === 'list') return cmdImList(args);
   if (sub === 'next') return cmdImNext(args);
   if (sub === 'open') return cmdImOpen(args);
-  throw new Error('用法: zhaopin im status|list|next|open [--unread] [--limit N] [--name X|--index N] [--dry-run] [--json]');
+  if (sub === 'detail') return cmdImDetail(args);
+  throw new Error('用法: zhaopin im status|list|next|open|detail [--unread] [--limit N] [--name X|--index N] [--dry-run] [--json]');
 }
 
 /* 简历下载：右侧姓名 → 存至本地 → 选 pdf → 保存 */
@@ -3698,23 +3878,39 @@ async function saveResumeModalToFile(cdp, { out, name, timeout }) {
   const before = new Set(fs.existsSync(DOWNLOADS) ? fs.readdirSync(DOWNLOADS) : []);
   // 关掉“下载前询问保存位置”，否则文件停在原生对话框里不会落盘
   try { await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DOWNLOADS }); } catch {}
-  let savePos = null;
-  for (let i = 0; i < 20 && !savePos; i += 1) {
-    savePos = await evaluate(cdp, `(() => {
+  let saveClicked = false;
+  for (let i = 0; i < 20 && !saveClicked; i += 1) {
+    saveClicked = await evaluate(cdp, `(() => {
       const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
       const box = document.querySelector('.save-resume');
-      if (!box) return null;
+      if (!box) return false;
       const el = [...box.querySelectorAll('button')].find((b) => n(b.innerText) === '保存')
         || [...box.querySelectorAll('*')].find((e) => e.children.length === 0 && n(e.innerText) === '保存');
-      if (!el) return null;
-      const r = (el.tagName === 'BUTTON' ? el : (el.closest('button') || el.parentElement || el)).getBoundingClientRect();
-      if (!r.width || !r.height) return null;
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-    })()`, 10000);
-    if (!savePos) await sleep(300);
+      if (!el) return false;
+      (el.closest('button') || el).click();
+      return true;
+    })()`, 10000).catch(() => false);
+    if (!saveClicked) await sleep(300);
   }
-  if (!savePos) throw new Error('「保存到本地」里没有「保存」');
-  await clickXY(cdp, savePos.x, savePos.y);
+  if (!saveClicked) {
+    let savePos = null;
+    for (let i = 0; i < 20 && !savePos; i += 1) {
+      savePos = await evaluate(cdp, `(() => {
+        const n = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+        const box = document.querySelector('.save-resume');
+        if (!box) return null;
+        const el = [...box.querySelectorAll('button')].find((b) => n(b.innerText) === '保存')
+          || [...box.querySelectorAll('*')].find((e) => e.children.length === 0 && n(e.innerText) === '保存');
+        if (!el) return null;
+        const r = (el.tagName === 'BUTTON' ? el : (el.closest('button') || el.parentElement || el)).getBoundingClientRect();
+        if (!r.width || !r.height) return null;
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()`, 10000);
+      if (!savePos) await sleep(300);
+    }
+    if (!savePos) throw new Error('「保存到本地」里没有「保存」');
+    await clickXY(cdp, savePos.x, savePos.y);
+  }
 
   const startAt = Date.now();
   let picked = null;
@@ -3750,37 +3946,18 @@ async function saveResumeModalToFile(cdp, { out, name, timeout }) {
 }
 
 async function cmdResume(args) {
-  if (!args.out) throw new Error('用法: zhaopin resume --out <path.pdf> [--name 姓名 | --index N]');
+  if (!args.out) throw new Error('用法: zhaopin resume --out <path.pdf> [--name 姓名 | --candidate-id ID | --index N]');
   const { cdp } = await connectCurrent(args);
   try {
     await ensureImPage(cdp);
 
-    if (args.name || Number.isInteger(args.index)) {
-      const st = await imState(cdp);
-      let target = null;
-      if (Number.isInteger(args.index)) {
-        target = st.items[args.index] || null;
-      } else {
-        const exact = st.items.filter((r) => r.name === args.name);
-        const loose = exact.length ? exact : st.items.filter((r) => (r.name || '').includes(args.name));
-        if (loose.length > 1) throw new Error(`「${args.name}」匹配多个会话，请用 --index`);
-        target = loose[0] || null;
-      }
-      if (!target) throw new Error(`没找到会话「${args.name || args.index}」`);
-      await imClickRow(cdp, target.index);
+    if (args.name || args.candidateId || Number.isInteger(args.index)) {
+      const target = await resolveImTargetFromArgs(cdp, args, '用法: zhaopin resume --out <path.pdf> [--name 姓名 | --candidate-id ID | --index N]');
+      await imClickRow(cdp, target.index, target.name || '');
     }
 
-    if (!(await evaluate(cdp, `!!document.querySelector('.new-shortcut-resume__modal')`, 5000))) {
-      const pos = await evaluate(cdp, `(() => {
-        const e = document.querySelector('.im-session-detail__three-aside .new-resume-basic__name');
-        if (!e) return null;
-        const r = e.getBoundingClientRect();
-        if (!r.width) return null;
-        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-      })()`, 10000);
-      if (!pos) throw new Error('右侧没有简历姓名（先在聊天页打开一个会话）');
-      await clickXY(cdp, pos.x, pos.y);
-      if (!(await waitOk(cdp, `!!document.querySelector('.new-shortcut-resume__modal')`))) throw new Error('简历弹层没打开');
+    if (!(await ensureImResumeModal(cdp))) {
+      throw new Error('右侧没有简历详情或「查看详情」按钮（先在聊天页打开一个会话）');
     }
 
     const name = await evaluate(cdp, `(() => {
@@ -3858,8 +4035,9 @@ function buildCapabilities() {
         note: '聊天列表只读采集；优先读 virtual-list dataSources 并以 DOM 兜底滚动；--unread 启用平台未读筛选；--exclude-weakening 排除灰色历史未读并在边界停止；--limit 默认 50，--offset 可续采（配合 nextOffset/hasMore）；完整性校验失败返回 complete=false/stopReason=incomplete；不打开会话、不标已读',
       },
       'im next': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },
-      'im open': { write: true, browser: true, note: '打开会话即已读；--dry-run 只看不点' },
-      resume: { write: false, browser: true, output: '--out', note: '弹层内先点电话旁「查看详情」再「存至本地」；收件投递候选人不耗点数' },
+      'im open': { write: true, browser: true, note: '打开会话即已读；--candidate-id 优先（im list 的稳定 ID），--name 先看当前屏再按虚拟列表索引直跳；--dry-run 只看不点' },
+      'im detail': { write: true, browser: true, note: '打开会话（即已读）并点开「查看详情」简历弹层，返回完整在线简历文本；--candidate-id 优先，--name 先看当前屏再按虚拟列表索引直跳；不下载 PDF' },
+      resume: { write: false, browser: true, output: '--out', note: '--name 自动滚动聊天列表查找（--candidate-id 优先）；弹层内先点电话旁「查看详情」再「存至本地」；收件投递候选人不耗点数' },
       text: { write: false, browser: true },
       shot: { write: false, browser: true },
       greet: { write: true, browser: true, note: '默认 dry-run；--confirm 才点击' },

@@ -11,6 +11,8 @@ import {
   dedupeImRows,
   imRowKey,
   mapImVirtualRows,
+  matchImRows,
+  matchImRowsByName,
   mergeImVirtualWithDom,
   selectImListRows,
   sliceImListWindow,
@@ -50,6 +52,30 @@ test('im list accumulator dedupes virtual rows across scroll and stops at limit'
   assert.deepEqual(items.map((it) => it.candidateId), ['a', 'b', 'c']);
   assert.deepEqual(items.map((it) => it.index), [0, 1, 2]);
   assert.equal(items[0].domIndex, 0);
+});
+
+test('im match by name prefers exact match then substring', () => {
+  const rows = [
+    { index: 0, name: '张三丰', job: 'A' },
+    { index: 1, name: '张三', job: 'B' },
+    { index: 2, name: '李四', job: 'C' },
+  ];
+  assert.deepEqual(matchImRowsByName(rows, '张三').map((r) => r.index), [1]);
+  assert.deepEqual(matchImRowsByName(rows, '张').map((r) => r.index), [0, 1]);
+  assert.deepEqual(matchImRowsByName(rows, '不存在'), []);
+});
+
+test('im match by candidateId is exact and takes priority over name', () => {
+  const rows = [
+    { index: 0, candidateId: 'id-1', name: '张三', job: 'A' },
+    { index: 1, candidateId: 'id-2', name: '张三', job: 'B' },
+    { index: 2, candidateId: null, name: '李四', job: 'C' },
+  ];
+  assert.deepEqual(matchImRows(rows, { candidateId: 'id-2' }).map((r) => r.index), [1]);
+  assert.deepEqual(matchImRows(rows, { candidateId: 'id-1', name: '李四' }).map((r) => r.index), [0]);
+  assert.deepEqual(matchImRows(rows, { candidateId: 'missing' }), []);
+  assert.deepEqual(matchImRows(rows, { name: '张三' }).map((r) => r.index), [0, 1]);
+  assert.deepEqual(matchImRows(rows, {}), []);
 });
 
 test('im row key uses stable candidateId before weak candidateKey', () => {
@@ -205,10 +231,16 @@ test('zhaopin capabilities and help expose read-only im list', () => {
   assert.match(parsed.commands['im list'].note, /--offset/);
   assert.match(parsed.commands['im list'].note, /complete=false/);
 
+  assert.equal(parsed.commands['im detail'].write, true);
+  assert.match(parsed.commands['im detail'].note, /查看详情/);
+
   const help = runNode([ZHAOPIN, '--help']);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /im list \[--unread\] \[--exclude-weakening\] \[--limit N\]/);
   assert.match(help.stdout, /--offset N/);
+  assert.match(help.stdout, /im detail --name <姓名>/);
+  assert.match(help.stdout, /--candidate-id/);
+  assert.match(help.stdout, /scrollToIndex|索引直跳/);
 });
 
 test('zhaopin im list invalid limit fails as argument error without browser', () => {

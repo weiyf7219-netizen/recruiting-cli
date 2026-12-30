@@ -27,11 +27,11 @@ npm link                    # 之后可直接敲 job51
 | `inbox next` | 打开第一条未读聊天会话，返回正文（跳过已读/平台推荐；`--dry-run` 只看不点） | **打开即已读** | 已实现 |
 | `inbox status` | 全部会话里的未读角标行/条数 + 已读未回 + 平台推荐行数 | 只读 | 已实现 |
 | `inbox list [--unread] [--max-rows N]` | 「全部职位 + 全部分类」下的全部会话行（含未读与已读，含 `cid/name/job/badge/time/snippet`）；优先读取聊天页 Vue 会话列表一次取全；`--unread` 只看未读聊天行；`--max-rows` 限制返回行数 | 只读 | 已实现 |
-| `inbox open --name X` | 在全部会话里按姓名打开（含已读；同名用 `--cid` 消歧） | **打开即已读** | 已实现 |
+| `inbox open --name X` | 在全部会话里按姓名打开（含已读；同名用 `--cid` 消歧）；带 `--cid` 时直接读当前 Vue 会话列表定位（不切 tab/不扫全表），点击后用虚拟列表 `scrollToIndex` 直跳 | **打开即已读** | 已实现 |
 | `attach-chat` | 下载会话里的附件简历（点预览组件「下载」） | 落盘 | 已实现 |
 | `attach-detail` | 从候选人详情面板取附件 | 落盘 | 已实现 |
 | `resume` | 在线简历导出 PDF（平台「保存到本地」，需先打开会话；可选 `--cid` 自动打开会话） | 落盘 | 已实现 |
-| `resume-text [--cid X] [--name X] [--max-chars N]` | 直接读取会话右侧「在线简历」DOM 文本（不导出、不落盘、不消耗导出额度；`--cid` 可自动打开会话；支持匿名标题匹配） | 只读 | 已实现 |
+| `resume-text [--cid X] [--name X] [--max-chars N]` | 直接读取会话右侧「在线简历」DOM 文本（不导出、不落盘、不消耗导出额度；`--cid` 可自动打开会话，打开后等右侧面板切到目标会话再读，避免串档）；支持匿名标题匹配） | 只读 | 已实现 |
 | `inspect --resume-id <ID> [--job-id <ID>] [--max-chars N]` / `inspect --resume-ids-file <file> [--job-id <ID>] [--out-dir <dir>]` | 只读打开搜索详情页并回读在线简历文本（不打招呼、不导出 PDF）；批量逐份本地节流、单条失败继续、风控/登录失效立即停；`--out-dir` 写 `<resumeId>.json`，已有非空文件自动跳过（断点续跑） | 只读 | 已实现 |
 | `detail-action --resume-id <id> --job-id <id> --name <片段> [--greet] [--out <pdf>] [--confirm] [--close]` | 在 51job 搜索详情页内完成打招呼 + PDF 导出：`--greet` 默认 dry-run，需 `--confirm` 才点击详情页「立即Hi聊」；以按钮变为「继续聊」/ ischat=1 为成功；成功后同一详情页用 CDP `Page.printToPDF` 导出；复用匹配详情页或开临时标签页，不调用 openChat、不跳聊天页 | 打招呼写 / 导出落盘 | 已实现 |
 | `print-resume --out <pdf> [--resume-id <id>] [--name <片段>]` | 从 51job 搜索详情页用 CDP `Page.printToPDF` 导出 PDF（同详情页三点菜单「打印」→ 打印到本地）；复用匹配详情页或开临时标签页，不跳聊天页（寻源优先用 `detail-action`） | 落盘 | 已实现 |

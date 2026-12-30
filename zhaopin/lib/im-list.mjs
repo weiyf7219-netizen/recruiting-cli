@@ -102,6 +102,23 @@ export function createImListAccumulator({ limit = DEFAULT_IM_LIST_LIMIT } = {}) 
   };
 }
 
+export function matchImRowsByName(rows = [], name = '') {
+  const needle = String(name ?? '').replace(/\s+/g, ' ').trim();
+  if (!needle) return [];
+  const clean = (row) => String(row?.name ?? '').replace(/\s+/g, ' ').trim();
+  const exact = (rows || []).filter((row) => clean(row) === needle);
+  if (exact.length) return exact;
+  return (rows || []).filter((row) => clean(row).includes(needle));
+}
+
+/** 按 candidateId 或姓名匹配聊天行；candidateId 优先且不做模糊匹配 */
+export function matchImRows(rows = [], { candidateId = '', name = '' } = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const id = String(candidateId ?? '').trim();
+  if (id) return list.filter((row) => String(row?.candidateId ?? '').trim() === id);
+  return matchImRowsByName(list, name);
+}
+
 export function dedupeImRows(rows = []) {
   const seen = new Map();
   for (const row of rows) {

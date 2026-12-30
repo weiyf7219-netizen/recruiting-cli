@@ -28,8 +28,9 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 | `im status [--json|--envelope]` | 聊天页当前 DOM：会话行 + 未读角标 + 当前会话 | 否 |
 | `im list [--unread] [--exclude-weakening] [--limit N] [--offset N] [--max-scrolls N] [--json|--envelope]` | 聊天页只读采集会话列表；优先读 virtual-list 的 `dataSources`，DOM 滚动兜底；默认 `limit=50`，用 `--offset`/`meta.nextOffset` 续采；`--exclude-weakening` 排除灰色历史未读并在边界停止；不打开会话 | 否 |
 | `im next [--dry-run] [--json|--envelope]` | 打开第一条未读会话，读正文 + 右侧简历 | **是**（打开即已读） |
-| `im open --name <姓名> \| --index N [--dry-run] [--json|--envelope]` | 指定会话打开（同名用 `--index` 消歧） | **是**（打开即已读） |
-| `resume --out <path.pdf> [--name X \| --index N]` | 下载会话里的在线简历 PDF（弹层内先点电话旁「查看详情」，再「存至本地」；收件投递候选人免费） | 否 |
+| `im open --name <姓名> \| --candidate-id <ID> \| --index N [--dry-run] [--json|--envelope]` | 指定会话打开（`--candidate-id` 优先（`im list` 的 candidateId，稳定不重名）；`--name` 先看当前屏，未命中按 virtual-list 索引直跳；同名用 `--candidate-id`/`--index` 消歧） | **是**（打开即已读） |
+| `im detail --name <姓名> \| --candidate-id <ID> \| --index N [--max-chars N] [--json|--envelope]` | 打开会话后点开「查看详情」弹层并回读完整在线简历文本（`--candidate-id` 优先；不下载 PDF） | **是**（打开会话即已读） |
+| `resume --out <path.pdf> [--name X \| --candidate-id ID \| --index N]` | 下载会话里的在线简历 PDF（`--name` 自动滚动查找；弹层内先点电话旁「查看详情」，再「存至本地」；收件投递候选人免费） | 否 |
 | `text` / `shot` | 导出可见文字 / 截图 | 否 |
 | `greet --index N --name <片段> [--confirm]` | 对第 N 张卡点「立即聊」 | **是**，默认 dry-run |
 | `click --index N [--confirm]` | 打开简历详情并回读 | **是**，默认 dry-run |
@@ -100,4 +101,6 @@ node CLI/zhaopin/bin/zhaopin.mjs doctor    # 自检：Node / 浏览器 / 页面 
 - 聊天页与 51job 一样**打开即已读**（实测角标 1 → 0）；`im` 只做逐条，不做全量打开。
 - `im list` 会在 CLI 内部优先读取聊天列表 virtual-list 的 `dataSources`（拿到完整会话后不再依赖滚动时机），拿不到时再用 DOM 滚动兜底并轮询等待渲染稳定；结果按 `candidateId/candidateKey` 去重，不会把整页文本倒给调用方；适合按 `--limit` 分批读取未读，截断时用 `meta.nextOffset` 配合 `--offset` 续采；`--unread` 会启用页面上的「未读」筛选并保留，后续可直接用 `im next` 处理；`--exclude-weakening` 排除了灰色历史未读；不打开会话、不改平台数据。
 - `im list` 的 `meta` 除了 `rows/unreadRows/unreadTotal/activeUnreadRows/weakeningRows` 外，还返回 `source`（`vue`/`dom`）、`complete`、`stopReason`、`expectedTotal`（页面「N位人才等待您的回复」）、`virtualTotal`、`offset`、`nextOffset`、`hasMore`。`stopReason` 取值：`end`（列表到底）、`limit`（达到 `--limit`）、`max-scrolls`、`weakening-boundary`、`incomplete`（`dataSources` 仍有更多但未能加载，或 DOM 兜底时页面提示数量大于实际采集的活跃未读数）、`empty`。`complete=false` 或 `stopReason:"incomplete"` 时不能把结果当全量，应按 `nextOffset` 继续补采或报错。
+- `im open` / `im detail` / `resume` 支持 `--candidate-id`（`im list` 返回的 `candidateId`，稳定不重名）；`--name` 时先看当前可见会话，未命中就读 virtual-list 的 `dataSources` 拿索引并 `scrollToIndex` 直跳（不再从头逐屏滚），仅当 dataSources 不可用/目标未加载时才回退从顶部滚动（上限 120 次）。行点击优先用页面内 DOM click，并在右侧会话标题未变化时回退坐标点击。
+- `im detail` 在打开会话后点击右侧「查看详情」打开在线简历弹层并返回弹层全文（`--json` 字段 `text` / `aside` / `chat`），等价于过去手工用 `zhaopin eval` 循环点击；不会下载 PDF。下载仍用 `resume --out`，保存按钮优先 DOM click，失败才回退坐标点击。使用 `im open`/`im detail` 会打开会话并标记已读。
 - 聊天页目前只读：不发消息、不发「要附件简历」（那是写动作）。

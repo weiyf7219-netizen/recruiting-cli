@@ -2,7 +2,7 @@
  * 人才沟通页的 DOM 读取与最小点击动作
  * 选择器来自实机校准；平台改版时用 --dump 存快照再改这里
  */
-import { mapVueInboxItems } from './inbox-rows.mjs';
+import { mapVueInboxItem, mapVueInboxItems } from './inbox-rows.mjs';
 import { fail, ExitError } from '../cli/output.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -212,6 +212,44 @@ async function readVueRows(ctx) {
   }
   if (!snap || !Array.isArray(snap.items)) return null;
   return mapVueInboxItems(snap.items);
+}
+
+/** 只读快速路径：直接按 cid 从当前 Vue 会话列表取一行（不切 tab、不滚动），取不到返回 null */
+export async function findVueRowByCid(ctx, cid) {
+  const key = String(cid || '');
+  if (!key) return null;
+  const raw = await ctx.ev(`(() => {
+    const el = document.querySelector('.conversation-list');
+    const vm = el && el.__vue__;
+    if (!vm || !Array.isArray(vm.conversationListForShow)) return null;
+    const key = ${JSON.stringify(key)};
+    const it = vm.conversationListForShow.find((x) => String((x && x.conversationID) || '') === key);
+    if (!it) return null;
+    const cm = vm.conversationMap || {};
+    const m = cm[key] || {};
+    const lm = it.lastMessage || {};
+    const ex = it.extraInfo || {};
+    return {
+      cid: key,
+      unreadCount: it.unreadCount,
+      nick: it && it.userProfile ? (it.userProfile.nick || '') : '',
+      cName: m.cName || m.cname || '',
+      jobName: m.jobName || m.jobname || '',
+      msgTime: m.msgTime || '',
+      lastMessage: {
+        messageForShow: lm.messageForShow || '',
+        text: (lm.payload && lm.payload.text) || '',
+        cloudCustomData: lm.cloudCustomData || '',
+        lastTime: lm.lastTime || null,
+      },
+      extraInfo: { cname: ex.cname || '', jobName: ex.jobName || '' },
+      showTimeList: (it && it.showTimeList) || '',
+      showTimeContent: (it && it.showTimeContent) || '',
+      greetTips: (it && it.greetTips) || '',
+    };
+  })()`);
+  if (!raw) return null;
+  return mapVueInboxItem(raw);
 }
 
 /** 滚动采集：优先读 Vue 全量会话列表；结构不匹配时回退 DOM 滚动（按 cid 去重） */
